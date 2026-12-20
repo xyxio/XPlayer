@@ -1,0 +1,19 @@
+# 构建产物
+*.iml
+.gradle/
+build/
+local.properties
+.kotlin/
+captures/
+
+# IDE
+.idea/
+*.kts~
+
+# 密钥，绝不入库
+*.jks
+*.keystore
+keystore.properties
+
+# 参考工程（不入库，仅本地参考）
+reference/

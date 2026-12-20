@@ -1,0 +1,89 @@
+# XPlayer 设计文档
+
+> 状态：M1 进行中 · 最后更新 2026-12-20
+
+## 1. 目标与边界
+
+**目标**：一个应用同时替代 MX Player（视频）与 APlayer（音乐），并支持个人定制功能。
+
+**不做**：不做流媒体音乐平台的账号体系（不做"网易云/QQ音乐客户端"），在线能力仅限歌词匹配与远程文件直连（WebDAV 等）。
+
+## 2. 技术选型（已定）
+
+| 层 | 选型 | 理由 |
+| --- | --- | --- |
+| 语言 | Kotlin 2.4.21 | 与两个参考项目一致，可互相借鉴 |
+| UI | Jetpack Compose + Material 3 | 声明式，主题/皮肤定制容易 |
+| 音频内核 | Media3 1.9.0（ExoPlayer + MediaSession） | 系统级集成：通知栏、锁屏、蓝牙、Android Auto |
+| 视频内核 | libmpv（`io.github.abdallahmehiz:mpv-android-lib-android:0.2.2`，MIT） | 格式兼容性天花板，含 FFmpeg，四 ABI 预编译 |
+| 存储 | Room + DataStore | 曲库用 Room，设置用 DataStore |
+| 图片 | Coil 3 | 封面与视频缩略图 |
+| DI | 待定（Hilt 或手写 ServiceLocator） | M2 再定 |
+| 许可 | GPL-3.0 | 用户已确认公开并接受传染 |
+
+**ABI 策略**：debug 只打 `arm64-v8a` + `x86_64`（真机 + MuMu），release 用 ABI splits 出多渠道包，避免 APK 超过 100MB。
+
+## 3. 模块划分
+
+```
+:app                  主模块（UI + 业务）
+:core:domain          纯 Kotlin 领域模型（MediaItem/Playlist/Lyric）
+:core:data            Room、扫描、标签读取
+:core:player-audio    Media3 封装
+:core:player-video    libmpv 封装
+:core:lyrics          歌词解析与提供器
+```
+
+M1 先单模块 `:app` 跑通工具链，M2 起再拆模块，避免过早复杂化。
+
+## 4. 数据模型草案
+
+```
+MediaTrack
+  id, uri, title, artist, album, albumArtist, durationMs, bitrate,
+  size, year, genre[], trackNumber, discNumber,
+  kind (AUDIO|VIDEO), mimeType, lastModified, dateAdded,
+  playCount, lastPlayedAt, isFavorite
+
+Album      (albumArtist + album 聚合)
+Artist     (artist 聚合)
+Folder     (父目录路径, 递归统计)
+Playlist   (name, orderedTrackIds, isSmart)
+PlayState  (trackId, positionMs, completed)   ← 断点续播
+LyricEntry (trackId, source, format, data)    ← 缓存歌词
+```
+
+## 5. 与参考项目的关系
+
+**APlayer（GPL-3.0）** — 许可相同，可直接移植代码，重点复用：
+- `lyric/` 23 个文件：LRC 解析、逐字歌词、QRC/酷狗/网易解密、多提供器优先级与打分
+- 媒体扫描与标签读取流程
+- WebDAV（sardine-android）接入方式
+- 桌面歌词 Widget 实现
+
+移植时保留原版权声明，并在 `NOTICE.md` 登记。
+
+**mpvKt（Apache-2.0）** — 可并入 GPL 项目（Apache-2.0 → GPL-3.0 单向兼容）：
+- `MPVView.kt`（86 行）SurfaceView + surface 生命周期绑定
+- 键盘映射 `KeyMapping` 处理
+- mpv option/property 的封装习惯
+
+**MX Player（闭源）** — 只借鉴交互设计：手势区（左亮度/右音量/横屏 seek）、长按倍速、字幕样式面板、连续播放。不反编译、不使用其任何资源。
+
+## 6. 里程碑
+
+- **M1 工具链跑通**：骨架 + 首次 assembleDebug 成功 + git 初始化
+- **M2 媒体库**：存储权限、MediaStore 扫描入库、四视图列表 UI
+- **M3 音频播放**：播放页、后台服务、通知栏、播放模式、队列管理
+- **M4 歌词**：移植 APlayer 歌词引擎、播放页歌词视图、桌面歌词
+- **M5 视频播放**：libmpv 接入、手势控制、字幕/音轨/倍速
+- **M6 私人化功能**：待用户列出需求后细化
+
+## 7. 已知风险
+
+| 风险 | 说明 | 应对 |
+| --- | --- | --- |
+| MuMu 硬解弱 | 模拟器 GPU 解码支持不全，视频测试可能失真 | 视频内核默认软解；关键验证需真机 |
+| Android 13+ 权限 | 媒体权限细分（IMAGE/VIDEO/AUDIO），旧路径需 MANAGE_EXTERNAL_STORAGE | 优先 MediaStore + 分区存储 |
+| libmpv 包体积 | 单 ABI 约 45MB so | ABI splits + 按需下载解码器（远期） |
+| APlayer 子模块 | taglib/media3/libsmb2 是 git submodule，未拉取 | 移植时按需拉取，或改用 MediaMetadataRetriever |
