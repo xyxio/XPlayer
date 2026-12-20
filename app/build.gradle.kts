@@ -88,4 +88,6 @@ dependencies {
     implementation(libs.coil.video)
 
     implementation(libs.kotlinx.coroutines.android)
+
+    implementation(libs.mpv.android.lib)
 }

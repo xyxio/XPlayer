@@ -21,11 +21,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import io.github.xyxio.xplayer.data.repo.MediaRepository
+import io.github.xyxio.xplayer.domain.MediaKind
 import io.github.xyxio.xplayer.playback.PlayerViewModel
 import io.github.xyxio.xplayer.ui.library.LibraryScreen
 import io.github.xyxio.xplayer.ui.library.LibraryViewModel
 import io.github.xyxio.xplayer.ui.player.PlayerScreen
 import io.github.xyxio.xplayer.ui.theme.XPlayerTheme
+import io.github.xyxio.xplayer.video.VideoPlayerViewModel
+import io.github.xyxio.xplayer.video.VideoScreen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,6 +58,7 @@ fun XPlayerApp() {
     val repo = remember { MediaRepository.get(context) }
     val libraryVm = remember { LibraryViewModel(repo) }
     val playerVm = remember { PlayerViewModel(context, repo) }
+    val videoVm = remember { VideoPlayerViewModel(context) }
 
     var granted by remember {
         mutableStateOf(
@@ -76,6 +80,7 @@ fun XPlayerApp() {
     }
 
     var showPlayer by remember { mutableStateOf(false) }
+    var showVideo by remember { mutableStateOf(false) }
 
     if (!granted) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -84,14 +89,21 @@ fun XPlayerApp() {
         return
     }
 
-    if (showPlayer) {
+    if (showVideo) {
+        VideoScreen(viewModel = videoVm, onBack = { showVideo = false })
+    } else if (showPlayer) {
         PlayerScreen(viewModel = playerVm, onBack = { showPlayer = false })
     } else {
         LibraryScreen(
             viewModel = libraryVm,
             onPlay = { tracks, index ->
-                playerVm.playQueue(tracks, index)
-                showPlayer = true
+                if (tracks.getOrNull(index)?.kind == MediaKind.VIDEO.value) {
+                    videoVm.play(tracks, index)
+                    showVideo = true
+                } else {
+                    playerVm.playQueue(tracks, index)
+                    showPlayer = true
+                }
             },
         )
     }
