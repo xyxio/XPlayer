@@ -2,6 +2,8 @@
 
 一个属于个人的 Android 音视频播放器 —— 把 **MX Player**（视频）和 **APlayer**（音乐）的长处合到一起，并且可以随意改成自己想要的样子。
 
+> 音乐是**私有曲库**：只显示你通过「导入歌曲」主动上传的音频（复制进应用私有目录，可附带同名 `.lrc` 歌词）；视频保持扫描本机 Movies 等目录。音乐导航精简为「全部歌曲 / 歌单」两个 Tab。
+
 > License: GPL-3.0 · 语言: Kotlin · UI: Jetpack Compose (Material 3) · 最低支持: Android 7.0 (API 24)
 
 ## 为什么要做这个
@@ -22,10 +24,10 @@
 ```
 ┌─────────────────────────────────────────────┐
 │  Compose UI (Material 3)                     │
-│  曲库 / 专辑 / 艺人 / 文件夹 / 播放列表 / 视频  │
+│  全部歌曲 / 歌单 ｜ 视频 / 专辑 / 艺人 / 文件夹  │
 ├─────────────────────────────────────────────┤
 │  Media Library (Room)                        │
-│  统一扫描 · 音频与视频同库 · 标签 · 播放进度     │
+│  私有曲库(上传) · 视频扫描 · 歌单 · 标签 · 进度  │
 ├──────────────────┬──────────────────────────┤
 │  音频内核          │  视频内核                  │
 │  Media3/ExoPlayer │  libmpv (含 FFmpeg)       │
@@ -51,7 +53,7 @@
 
 ## 开发环境
 
-Windows + JDK 21 + Android SDK（platform-36 / build-tools-36）。
+Windows + JDK 21 + Android SDK（platform-37.0 / build-tools-37.0）。
 
 ```bash
 # 首次需要 local.properties 指向 SDK
@@ -68,6 +70,8 @@ echo "sdk.dir=D:\\Android\\Sdk" > local.properties
 - **M3** 音频播放：Media3 内核、后台服务、通知栏、锁屏
 - **M4** 歌词：LRC/逐字/内嵌/在线，播放页 + 桌面歌词
 - **M5** 视频播放：libmpv 内核、手势、字幕、倍速
-- **M6** 私人化功能（待定）
+- **M6** 整机验收 + 调试 APK 交付
+- **M7** 私人化：私有曲库（SAF 导入到应用私有目录 + 同名歌词关联）、歌单管理（新建/重命名/删除/增删歌曲/整单播放）；音乐导航精简为「全部歌曲 / 歌单」，移除顶栏标题与刷新按钮
+- **M8** 工具链升级：platform-37.0 + compileSdk/targetSdk 37 + Compose BOM 2026.09.00（Compose 1.12.1）
 
 详见 [docs/DESIGN.md](docs/DESIGN.md)。

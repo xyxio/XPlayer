@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1 进行中 · 最后更新 2026-12-20
+> 状态：M1~M8 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级均装机验证）· 最后更新 2026-12-21
 
 ## 1. 目标与边界
 
@@ -78,6 +78,23 @@ LyricEntry (trackId, source, format, data)    ← 缓存歌词
 - **M4 歌词**：移植 APlayer 歌词引擎、播放页歌词视图、桌面歌词
 - **M5 视频播放**：libmpv 接入、手势控制、字幕/音轨/倍速
 - **M6 私人化功能**：待用户列出需求后细化
+- **M7 私有曲库 + 歌单**：音乐只展示用户通过 SAF 导入的歌曲（复制到 `filesDir/music`，歌词复制到 `filesDir/lyrics` 并按同名自动关联）；`media_track` 增加 `uploaded` / `lyricPath` 列（Room v2 迁移）；新增 `playlist` / `playlist_song` 表；音乐 Tab 仅保留「全部歌曲 / 歌单」，顶栏标题与刷新按钮移除；视频 Tab 保持原 4 视图
+- **M8 工具链升级**：`platforms;android-37.0`，compileSdk/targetSdk 37，Compose BOM 2026.09.00（Compose 1.12.1）
+
+## 8. M7 数据模型补充（私有曲库）
+
+```
+MediaTrack
+  uploaded   Boolean  // 1=用户导入（id 为负数，避免与 MediaStore 正数 id 冲突），0=MediaStore 扫描
+  lyricPath  String?  // 随歌导入的私有 .lrc 绝对路径，歌词优先读取
+Playlist     (id, name, createdAt)
+PlaylistSong (playlistId, trackId, position, addedAt)  // 外键级联删除
+```
+
+- 导入：`ActivityResultContracts.OpenMultipleDocuments` → `MusicImporter` 复制到私有目录 → `MediaMetadataRetriever` 读标签 → 入库；重复文件按 `displayName` 跳过。
+- 删除歌曲：同时删除私有音频、私有歌词、歌单关联与记录。
+- 扫描只负责视频；重新扫描不会影响上传歌曲（`deleteMissing` 仅清理 `uploaded=0`）。
+- 歌词查找优先 `lyricPath`，其次原有同目录/MediaStore 同名匹配。
 
 ## 7. 已知风险
 

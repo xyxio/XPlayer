@@ -7,12 +7,12 @@ plugins {
 
 android {
     namespace = "io.github.xyxio.xplayer"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "io.github.xyxio.xplayer"
         minSdk = 24
-        targetSdk = 36
+        targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
 

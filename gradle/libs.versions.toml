@@ -4,10 +4,8 @@ kotlin = "2.4.21"
 # KSP 自 Kotlin 2.3 起改用独立版本号（与 Kotlin 版本不再一一前缀绑定），
 # 取 mpvKt 实测配套值；M2 引入 Room 时启用。
 ksp = "2.3.13"
-# 2026.09.00 对应 compose 1.12.1，要求 compileSdk 37，而本机暂无 android-37 平台
-# （Google 直连 DNS 不通、镜像反爬）。先用 APlayer 实测过 compileSdk 36 的稳定版，
-# 待拿到 android-37 平台后再升级。
-composeBom = "2025.11.00"
+# 2026.09.00 对应 compose 1.12.1，要求 compileSdk 37；2026-12-21 已装 platforms;android-37.0。
+composeBom = "2026.09.00"
 media3 = "1.9.0"
 room = "2.8.5"
 lifecycle = "2.10.0"
