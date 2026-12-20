@@ -14,6 +14,8 @@ import io.github.xyxio.xplayer.data.db.MediaTrack
 import io.github.xyxio.xplayer.data.repo.MediaRepository
 import io.github.xyxio.xplayer.data.scan.MediaScanner
 import io.github.xyxio.xplayer.domain.MediaKind
+import io.github.xyxio.xplayer.lyric.LyricFinder
+import io.github.xyxio.xplayer.lyric.LyricLine
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -136,6 +138,38 @@ class PlayerViewModel(private val context: Context, private val repo: MediaRepos
     }
 
     fun playTrack(track: MediaTrack) = playQueue(listOf(track), 0)
+
+    // ---------- 歌词 ----------
+    private val lyricFinder = LyricFinder(context)
+    private val _lyrics = kotlinx.coroutines.flow.MutableStateFlow<List<LyricLine>?>(null)
+    /** null=未加载，空列表=无歌词 */
+    val lyrics: StateFlow<List<LyricLine>?> = _lyrics
+
+    private var lastLyricTrackId = -1L
+
+    /** 切曲时由 UI 侧 LaunchedEffect 调用 */
+    fun loadLyricsFor(index: Int) {
+        val trackId = queueIds.getOrNull(index) ?: return
+        if (trackId == lastLyricTrackId) return
+        lastLyricTrackId = trackId
+        viewModelScope.launch {
+            _lyrics.value = null
+            val track = repo.track(trackId)
+            _lyrics.value = if (track != null) lyricFinder.findLyrics(track) ?: emptyList() else emptyList()
+        }
+    }
+
+    /** 当前时间 -> 高亮行索引（二分） */
+    fun lyricLineIndexAt(positionMs: Long): Int {
+        val lines = _lyrics.value ?: return -1
+        if (lines.isEmpty()) return -1
+        var lo = 0; var hi = lines.lastIndex; var ans = -1
+        while (lo <= hi) {
+            val mid = (lo + hi) / 2
+            if (lines[mid].time <= positionMs) { ans = mid; lo = mid + 1 } else hi = mid - 1
+        }
+        return ans
+    }
 
     private fun withController(block: (MediaController) -> Unit) {
         controller?.let { block(it) } ?: run {

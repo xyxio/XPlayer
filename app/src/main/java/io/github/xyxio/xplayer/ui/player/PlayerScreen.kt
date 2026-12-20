@@ -1,5 +1,6 @@
 package io.github.xyxio.xplayer.ui.player
 
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,11 +10,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
@@ -28,11 +35,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +59,10 @@ import io.github.xyxio.xplayer.ui.formatDuration
 @Composable
 fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
+    var showLyrics by remember { mutableStateOf(false) }
+    val lyrics by viewModel.lyrics.collectAsStateWithLifecycle()
+
+    LaunchedEffect(ui.currentIndex) { viewModel.loadLyricsFor(ui.currentIndex) }
 
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
@@ -56,27 +70,37 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
-            Text(
-                if (ui.currentIndex >= 0) "${ui.currentIndex + 1}" else "",
-                style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.align(Alignment.CenterVertically),
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (ui.hasMedia) {
+                    IconButton(onClick = { showLyrics = !showLyrics }) {
+                        Icon(
+                            Icons.Default.Lyrics, "歌词",
+                            tint = if (showLyrics) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Text(
+                    if (ui.currentIndex >= 0) "${ui.currentIndex + 1}" else "",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
         }
 
-        // 封面（暂无专辑封面源时用占位图标）
-        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            if (ui.hasMedia) {
+        if (showLyrics) {
+            LyricColumn(
+                lines = lyrics,
+                activeIndex = viewModel.lyricLineIndexAt(ui.positionMs),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+        } else {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                if (ui.hasMedia) {
                 Surface(
                     modifier = Modifier.size(260.dp).clip(RoundedCornerShape(16.dp)),
                     color = MaterialTheme.colorScheme.surfaceVariant,
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        AsyncImage(
-                            model = null as Any?, // M4 接 MediaStore 封面
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
                         Icon(
                             Icons.Default.Album,
                             contentDescription = null,
@@ -88,6 +112,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
             } else {
                 Text("未在播放", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
         }
 
         Spacer(Modifier.height(24.dp))
@@ -164,5 +189,56 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
             }
         }
         Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun LyricColumn(
+    lines: List<io.github.xyxio.xplayer.lyric.LyricLine>?,
+    activeIndex: Int,
+    modifier: Modifier = Modifier,
+) {
+    val listState = rememberLazyListState()
+    // 高亮行变化时平滑滚动
+    LaunchedEffect(activeIndex) {
+        if (activeIndex >= 0 && lines != null) {
+            listState.animateScrollToItem(activeIndex)
+        }
+    }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        when {
+            lines == null -> Text("歌词加载中…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            lines.isEmpty() -> Text("暂无歌词", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else -> LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(vertical = 120.dp),
+            ) {
+                items(lines.withIndex().toList(), key = { it.index }) { (index, line) ->
+                    val active = index == activeIndex
+                    val translation = line.translation
+                    Text(
+                        line.content,
+                        style = if (active) MaterialTheme.typography.titleLarge
+                        else MaterialTheme.typography.bodyLarge,
+                        color = if (active) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (!translation.isNullOrEmpty()) {
+                        Text(
+                            translation,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (active) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+        }
     }
 }
