@@ -148,6 +148,10 @@ class PlayerViewModel(private val context: Context, private val repo: MediaRepos
     /** null=未加载，空列表=无歌词 */
     val lyrics: StateFlow<List<LyricLine>?> = _lyrics
 
+    /** 当前歌曲内嵌封面缓存路径（null=无封面） */
+    private val _coverPath = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    val coverPath: StateFlow<String?> = _coverPath
+
     private var lastLyricTrackId = -1L
 
     /** 切曲时由 UI 侧 LaunchedEffect 调用 */
@@ -158,6 +162,7 @@ class PlayerViewModel(private val context: Context, private val repo: MediaRepos
         viewModelScope.launch {
             _lyrics.value = null
             val track = repo.track(trackId)
+            _coverPath.value = track?.coverPath?.takeIf { java.io.File(it).isFile }
             _lyrics.value = if (track != null) lyricFinder.findLyrics(track) ?: emptyList() else emptyList()
         }
     }

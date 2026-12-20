@@ -34,10 +34,12 @@ class MusicImporter(
 ) {
     private val musicDir = File(context.filesDir, "music")
     private val lyricsDir = File(context.filesDir, "lyrics")
+    private val coversDir = File(context.filesDir, "covers")
 
     suspend fun import(uris: List<Uri>): ImportResult = withContext(Dispatchers.IO) {
         musicDir.mkdirs()
         lyricsDir.mkdirs()
+        coversDir.mkdirs()
         val audio = mutableListOf<Pair<Uri, String>>()
         val lyrics = mutableListOf<Pair<Uri, String>>()
         var skipped = 0
@@ -85,7 +87,9 @@ class MusicImporter(
                 ?: File(lyricsDir, "$base.lrc").takeIf { it.isFile }?.absolutePath
             if (lyricPath != null) consumedLyrics += baseKey
             val track = readTrack(target, name, nextId--, lyricPath)
-            dao.insertUploaded(track)
+            val coverPath = extractCover(target, track.id)
+            val trackWithCover = if (coverPath != null) track.copy(coverPath = coverPath) else track
+            dao.insertUploaded(trackWithCover)
             imported++
             if (lyricPath != null) attachedIds += track.id
         }
@@ -103,6 +107,43 @@ class MusicImporter(
             }
         }
         ImportResult(imported = imported, skipped = skipped, lyrics = attachedIds.size)
+    }
+
+    /** 读取内嵌封面写入 files/covers/<id>.img；无封面返回 null */
+    private fun extractCover(audio: File, id: Long): String? {
+        val mmr = MediaMetadataRetriever()
+        return try {
+            mmr.setDataSource(audio.absolutePath)
+            val bytes = mmr.embeddedPicture ?: return null
+            if (bytes.isEmpty()) return null
+            coversDir.mkdirs()
+            val out = File(coversDir, "$id.img")
+            out.writeBytes(bytes)
+            out.absolutePath
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { mmr.release() }
+        }
+    }
+
+    /**
+     * 为已导入但还没有封面缓存的歌曲补提取内嵌封面（升级后回填）。
+     * 返回新提取到的数量。
+     */
+    suspend fun backfillCovers(): Int = withContext(Dispatchers.IO) {
+        coversDir.mkdirs()
+        var count = 0
+        for (track in dao.uploadedAll()) {
+            if (!track.coverPath.isNullOrEmpty()) continue
+            val audio = track.filePath?.let { File(it) } ?: continue
+            if (!audio.isFile) continue
+            extractCover(audio, track.id)?.let { path ->
+                dao.updateCoverPath(track.id, path)
+                count++
+            }
+        }
+        count
     }
 
     private fun readTrack(file: File, name: String, id: Long, lyricPath: String?): MediaTrack {

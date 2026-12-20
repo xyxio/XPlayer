@@ -15,10 +15,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.Image as FImage
+import androidx.compose.foundation.background
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
@@ -31,6 +37,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -49,6 +56,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -69,8 +77,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.xyxio.xplayer.data.db.MediaTrack
 import io.github.xyxio.xplayer.data.db.PlaylistWithCount
+import io.github.xyxio.xplayer.data.prefs.SongDisplaySettings
 import io.github.xyxio.xplayer.domain.MediaKind
 import io.github.xyxio.xplayer.ui.formatDuration
+import io.github.xyxio.xplayer.ui.formatLabel
+import coil3.compose.AsyncImage
+import java.io.File
 
 private val AUDIO_TABS = listOf("全部歌曲", "歌单")
 private val VIDEO_TABS = listOf("视频", "专辑", "艺人", "文件夹")
@@ -91,6 +103,7 @@ fun LibraryScreen(
     val playlistSongs by viewModel.playlistSongs.collectAsState()
     val selectedPlaylistName by viewModel.selectedPlaylistName.collectAsState()
     val importState by viewModel.importState.collectAsState()
+    val display by viewModel.display.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(importState) {
@@ -108,6 +121,7 @@ fun LibraryScreen(
     var renameTarget by remember { mutableStateOf<PlaylistWithCount?>(null) }
     var deleteTarget by remember { mutableStateOf<PlaylistWithCount?>(null) }
     var deleteSongTarget by remember { mutableStateOf<MediaTrack?>(null) }
+    var showDisplaySettings by remember { mutableStateOf(false) }
 
     val importPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
@@ -163,14 +177,24 @@ fun LibraryScreen(
             }
 
             if (isAudio) {
-                TabRow(selectedTabIndex = tab) {
-                    AUDIO_TABS.forEachIndexed { i, t ->
-                        Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) })
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TabRow(selectedTabIndex = tab, modifier = Modifier.weight(1f)) {
+                        AUDIO_TABS.forEachIndexed { i, t ->
+                            Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) })
+                        }
+                    }
+                    IconButton(onClick = { showDisplaySettings = true }) {
+                        Icon(
+                            Icons.Default.Tune,
+                            contentDescription = "歌曲显示设置",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
                 when (tab) {
                     0 -> AllSongsTab(
                         tracks = uploaded,
+                        display = display,
                         onPlay = onPlay,
                         onAddToPlaylist = { addToPlaylistFor = it },
                         onDelete = { deleteSongTarget = it },
@@ -188,6 +212,7 @@ fun LibraryScreen(
                             PlaylistDetailTab(
                                 name = selectedPlaylistName,
                                 songs = playlistSongs,
+                                display = display,
                                 onBack = { viewModel.closePlaylist() },
                                 onPlay = onPlay,
                                 onRemove = { track -> viewModel.removeFromPlaylist(pid, track.id) },
@@ -218,6 +243,15 @@ fun LibraryScreen(
     }
 
     // ---------- 弹窗 ----------
+    if (showDisplaySettings) {
+        SongDisplaySettingsDialog(
+            settings = display,
+            onToggleAll = { viewModel.setDisplayAll(it) },
+            onUpdate = { transform -> viewModel.updateDisplay(transform) },
+            onDismiss = { showDisplaySettings = false },
+        )
+    }
+
     if (showCreatePlaylist) {
         NameDialog(
             title = if (pendingAddTracks.isEmpty()) "新建歌单" else "新建歌单并添加 ${pendingAddTracks.size} 首",
@@ -311,6 +345,7 @@ fun LibraryScreen(
 @Composable
 private fun AllSongsTab(
     tracks: List<MediaTrack>,
+    display: SongDisplaySettings,
     onPlay: (List<MediaTrack>, Int) -> Unit,
     onAddToPlaylist: (MediaTrack) -> Unit,
     onDelete: (MediaTrack) -> Unit,
@@ -326,6 +361,7 @@ private fun AllSongsTab(
         items(tracks, key = { it.id }) { track ->
             TrackRow(
                 track = track,
+                display = display,
                 onClick = { onPlay(tracks, tracks.indexOf(track)) },
                 trailing = {
                     TrackMenu(
@@ -339,35 +375,93 @@ private fun AllSongsTab(
     }
 }
 
+/**
+ * 歌曲/视频行：歌名固定显示；封面、歌手、专辑、时长、码率、格式受 [display] 全局开关控制。
+ * 视频列表固定显示时长（不参与歌曲显示设置）。
+ */
 @Composable
 private fun TrackRow(
     track: MediaTrack,
+    display: SongDisplaySettings = SongDisplaySettings.DEFAULTS,
+    isAudioRow: Boolean = true,
     onClick: () -> Unit,
     trailing: @Composable () -> Unit = {},
 ) {
-    ListItem(
-        headlineContent = { Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        supportingContent = {
+    val isAudio = isAudioRow && track.kind == MediaKind.AUDIO.value
+    val showCover = !isAudio || display.cover
+    val showSub = if (isAudio) display.anySubInfo else true
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+    ) {
+        if (showCover) {
+            CoverThumb(track)
+            Spacer(Modifier.width(16.dp))
+        }
+        Column(Modifier.weight(1f)) {
             Text(
-                buildString {
-                    track.artist?.let { append(it).append(" · ") }
-                    append(formatDuration(track.durationMs))
-                    track.bitrate.takeIf { it > 0 }?.let { append(" · ").append(it / 1000).append("kbps") }
-                },
+                track.title,
+                style = MaterialTheme.typography.bodyLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-        },
-        leadingContent = {
+            if (showSub) {
+                val sub = subInfo(track, if (isAudio) display else null)
+                if (sub.isNotEmpty()) {
+                    Text(
+                        sub,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        trailing()
+    }
+}
+
+/** 副信息拼接：歌手 · 专辑 · 时长 · 码率 · 格式（按开关） */
+private fun subInfo(track: MediaTrack, display: SongDisplaySettings?): String {
+    val d = display ?: return buildString {
+        append(formatDuration(track.durationMs))
+        track.bitrate.takeIf { it > 0 }?.let { append(" · ").append(it / 1000).append("kbps") }
+    }
+    return buildList {
+        if (d.artist) track.artist?.takeIf { it.isNotBlank() }?.let { add(it) }
+        if (d.album) track.album?.takeIf { it.isNotBlank() }?.let { add(it) }
+        if (d.duration) add(formatDuration(track.durationMs))
+        if (d.bitrate) track.bitrate.takeIf { it > 0 }?.let { add("${it / 1000}kbps") }
+        if (d.format) formatLabel(track.mimeType, track.filePath)?.let { add(it) }
+    }.joinToString(" · ")
+}
+
+/** 封面缩略图：有内嵌封面用 Coil 加载真实图片，否则显示占位音符图标 */
+@Composable
+private fun CoverThumb(track: MediaTrack) {
+    val path = track.coverPath
+    Box(
+        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (!path.isNullOrEmpty() && File(path).isFile) {
+            AsyncImage(
+                model = File(path),
+                contentDescription = "封面",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
             Icon(
-                if (track.kind == MediaKind.AUDIO.value) Icons.Default.Album else Icons.Default.PlayArrow,
+                if (track.kind == MediaKind.VIDEO.value) Icons.Default.PlayArrow else Icons.Default.MusicNote,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp),
             )
-        },
-        trailingContent = trailing,
-        modifier = Modifier.clickable(onClick = onClick),
-    )
+        }
+    }
 }
 
 @Composable
@@ -417,13 +511,6 @@ private fun PlaylistListTab(
             ListItem(
                 headlineContent = { Text(pl.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 supportingContent = { Text("${pl.count} 首歌曲") },
-                leadingContent = {
-                    Icon(
-                        Icons.Default.PlaylistPlay,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                },
                 trailingContent = {
                     Box {
                         IconButton(onClick = { menu = true }) {
@@ -454,6 +541,7 @@ private fun PlaylistListTab(
 private fun PlaylistDetailTab(
     name: String,
     songs: List<MediaTrack>,
+    display: SongDisplaySettings,
     onBack: () -> Unit,
     onPlay: (List<MediaTrack>, Int) -> Unit,
     onRemove: (MediaTrack) -> Unit,
@@ -491,6 +579,7 @@ private fun PlaylistDetailTab(
                 items(songs, key = { it.id }) { track ->
                     TrackRow(
                         track = track,
+                        display = display,
                         onClick = { onPlay(songs, songs.indexOf(track)) },
                         trailing = {
                             IconButton(onClick = { onRemove(track) }) {
@@ -509,6 +598,88 @@ private fun PlaylistDetailTab(
 }
 
 // ---------- 弹窗组件 ----------
+/**
+ * 歌曲显示设置面板：总开关「全部显示」+ 六个单项开关；歌名固定显示不可关。
+ * 改动即时生效并持久化（DataStore）。
+ */
+@Composable
+private fun SongDisplaySettingsDialog(
+    settings: SongDisplaySettings,
+    onToggleAll: (Boolean) -> Unit,
+    onUpdate: ((SongDisplaySettings) -> SongDisplaySettings) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("歌曲显示设置") },
+        text = {
+            Column {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("全部显示", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "关闭后只显示歌名",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = settings.all, onCheckedChange = onToggleAll)
+                }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                DisplayToggleRow("歌名", "始终显示，不可关闭", checked = true, enabled = false, onChange = {})
+                DisplayToggleRow("封面", "内嵌封面图（无封面显示占位图标）", settings.cover) { on ->
+                    onUpdate { it.copy(cover = on) }
+                }
+                DisplayToggleRow("歌手", null, settings.artist) { on ->
+                    onUpdate { it.copy(artist = on) }
+                }
+                DisplayToggleRow("专辑", null, settings.album) { on ->
+                    onUpdate { it.copy(album = on) }
+                }
+                DisplayToggleRow("时长", null, settings.duration) { on ->
+                    onUpdate { it.copy(duration = on) }
+                }
+                DisplayToggleRow("码率", null, settings.bitrate) { on ->
+                    onUpdate { it.copy(bitrate = on) }
+                }
+                DisplayToggleRow("格式", "如 MP3 / FLAC / M4A", settings.format) { on ->
+                    onUpdate { it.copy(format = on) }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("完成") } },
+    )
+}
+
+@Composable
+private fun DisplayToggleRow(
+    label: String,
+    hint: String?,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+            if (hint != null) {
+                Text(
+                    hint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
+    }
+}
+
 @Composable
 private fun NameDialog(
     title: String,
@@ -570,13 +741,6 @@ private fun AddToPlaylistDialog(
                             ListItem(
                                 headlineContent = { Text(pl.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 supportingContent = { Text("${pl.count} 首") },
-                                leadingContent = {
-                                    Icon(
-                                        Icons.Default.PlaylistPlay,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                    )
-                                },
                                 modifier = Modifier.clickable { onPick(pl.id, pl.name) },
                             )
                         }
@@ -668,7 +832,7 @@ private fun VideoListTab(viewModel: LibraryViewModel, onPlay: (List<MediaTrack>,
     }
     LazyColumn(contentPadding = PaddingValues(vertical = 4.dp)) {
         items(tracks, key = { it.id }) { track ->
-            TrackRow(track = track, onClick = { onPlay(tracks, tracks.indexOf(track)) })
+            TrackRow(track = track, isAudioRow = false, onClick = { onPlay(tracks, tracks.indexOf(track)) })
         }
     }
 }

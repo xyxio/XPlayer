@@ -61,6 +61,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     var showLyrics by remember { mutableStateOf(false) }
     val lyrics by viewModel.lyrics.collectAsStateWithLifecycle()
+    val coverPath by viewModel.coverPath.collectAsStateWithLifecycle()
 
     LaunchedEffect(ui.currentIndex) { viewModel.loadLyricsFor(ui.currentIndex) }
 
@@ -101,12 +102,25 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
                     color = MaterialTheme.colorScheme.surfaceVariant,
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Default.Album,
-                            contentDescription = null,
-                            modifier = Modifier.size(96.dp),
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
+                        val cp = coverPath
+                        if (cp != null) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
+                                    .data(java.io.File(cp))
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = "专辑封面",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Icon(
+                                Icons.Default.Album,
+                                contentDescription = null,
+                                modifier = Modifier.size(96.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                 }
             } else {

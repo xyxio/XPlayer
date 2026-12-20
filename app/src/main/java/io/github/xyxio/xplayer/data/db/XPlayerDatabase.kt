@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [MediaTrack::class, Playlist::class, PlaylistSong::class],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class XPlayerDatabase : RoomDatabase() {
@@ -46,13 +46,20 @@ abstract class XPlayerDatabase : RoomDatabase() {
             }
         }
 
+        /** v2 -> v3：新增内嵌封面缓存列 */
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE media_track ADD COLUMN coverPath TEXT")
+            }
+        }
+
         fun get(context: Context): XPlayerDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     XPlayerDatabase::class.java,
                     "xplayer.db",
-                ).addMigrations(MIGRATION_1_2)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { instance = it }

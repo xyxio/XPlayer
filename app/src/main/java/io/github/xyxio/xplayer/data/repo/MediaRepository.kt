@@ -71,9 +71,15 @@ class MediaRepository private constructor(private val context: Context) {
         scope.launch {
             runCatching { track.filePath?.let { java.io.File(it).delete() } }
             runCatching { track.lyricPath?.let { java.io.File(it).delete() } }
+            runCatching { track.coverPath?.let { java.io.File(it).delete() } }
             playlistDao.removeTrackEverywhere(track.id)
             dao.deleteUploaded(track.id)
         }
+    }
+
+    /** 升级后为已有上传歌曲补提取内嵌封面（只跑一次/按需） */
+    fun backfillCovers() {
+        scope.launch { runCatching { importer.backfillCovers() } }
     }
 
     // ---------- 歌单 ----------

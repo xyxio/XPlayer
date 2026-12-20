@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1~M8 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级均装机验证）· 最后更新 2026-12-21
+> 状态：M1~M9 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面 均装机验证）· 最后更新 2026-12-21
 
 ## 1. 目标与边界
 
@@ -80,6 +80,12 @@ LyricEntry (trackId, source, format, data)    ← 缓存歌词
 - **M6 私人化功能**：待用户列出需求后细化
 - **M7 私有曲库 + 歌单**：音乐只展示用户通过 SAF 导入的歌曲（复制到 `filesDir/music`，歌词复制到 `filesDir/lyrics` 并按同名自动关联）；`media_track` 增加 `uploaded` / `lyricPath` 列（Room v2 迁移）；新增 `playlist` / `playlist_song` 表；音乐 Tab 仅保留「全部歌曲 / 歌单」，顶栏标题与刷新按钮移除；视频 Tab 保持原 4 视图
 - **M8 工具链升级**：`platforms;android-37.0`，compileSdk/targetSdk 37，Compose BOM 2026.09.00（Compose 1.12.1）
+- **M9 歌曲显示属性可调 + 封面 + 歌单精简**：
+  - `SongDisplaySettings`（`data/prefs/`，DataStore Preferences `song_display`）：封面 / 歌手 / 专辑 / 时长 / 码率 / 格式六个独立开关 + 总开关 `all`；歌名固定显示；改动即时生效并持久化
+  - 音乐 Tab 的 TabRow 右侧「调节」图标打开设置面板（`SongDisplaySettingsDialog`）
+  - 歌曲行 `TrackRow` 按设置渲染：封面列（真实内嵌封面或占位图标）、副信息 `歌手 · 专辑 · 时长 · 码率 · 格式` 按开关拼接；歌单详情页同样遵循
+  - 内嵌封面：导入时 `MediaMetadataRetriever.getEmbeddedPicture()` 提取到 `files/covers/<id>.img`（Room v3 `coverPath` 列，迁移 2→3）；已有歌曲启动时 `backfillCovers()` 回填；删除歌曲一并清理；播放页大图也显示真实封面
+  - 歌单列表行与「添加到歌单」弹窗去掉歌单图标，只显示歌单名 + 歌曲数
 
 ## 8. M7 数据模型补充（私有曲库）
 
@@ -89,6 +95,7 @@ MediaTrack
   lyricPath  String?  // 随歌导入的私有 .lrc 绝对路径，歌词优先读取
 Playlist     (id, name, createdAt)
 PlaylistSong (playlistId, trackId, position, addedAt)  // 外键级联删除
+MediaTrack.coverPath  String?  // 内嵌封面缓存绝对路径（filesDir/covers/<id>.img）
 ```
 
 - 导入：`ActivityResultContracts.OpenMultipleDocuments` → `MusicImporter` 复制到私有目录 → `MediaMetadataRetriever` 读标签 → 入库；重复文件按 `displayName` 跳过。

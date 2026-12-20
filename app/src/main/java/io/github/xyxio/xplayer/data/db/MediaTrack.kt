@@ -54,4 +54,6 @@ data class MediaTrack(
     @ColumnInfo(defaultValue = "0") val uploaded: Boolean = false,
     /** 导入歌曲随附的私有 .lrc 绝对路径（歌词优先读取） */
     val lyricPath: String? = null,
+    /** 导入时提取的内嵌封面图绝对路径（filesDir/covers/<id>.img），无封面为 null */
+    val coverPath: String? = null,
 )

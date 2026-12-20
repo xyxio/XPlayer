@@ -5,6 +5,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.xyxio.xplayer.data.db.MediaTrack
 import io.github.xyxio.xplayer.data.db.PlaylistWithCount
+import io.github.xyxio.xplayer.data.prefs.SongDisplaySettings
+import io.github.xyxio.xplayer.data.prefs.SongDisplayStore
 import io.github.xyxio.xplayer.data.repo.ImportResult
 import io.github.xyxio.xplayer.data.repo.MediaRepository
 import io.github.xyxio.xplayer.data.repo.ScanState
@@ -21,7 +23,24 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class LibraryViewModel(private val repo: MediaRepository) : ViewModel() {
+class LibraryViewModel(
+    private val repo: MediaRepository,
+    private val displayStore: SongDisplayStore,
+) : ViewModel() {
+
+    // ---------- 歌曲列表显示设置（全局开关，持久化） ----------
+    val display: StateFlow<SongDisplaySettings> = displayStore.settings
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SongDisplaySettings())
+
+    /** 总开关：true=全部显示，false=只显示歌名 */
+    fun setDisplayAll(on: Boolean) {
+        viewModelScope.launch { displayStore.setAll(on) }
+    }
+
+    /** 单项开关 */
+    fun updateDisplay(transform: (SongDisplaySettings) -> SongDisplaySettings) {
+        viewModelScope.launch { displayStore.update(transform) }
+    }
 
     val scanState: StateFlow<ScanState> = repo.scanState
 
@@ -55,6 +74,7 @@ class LibraryViewModel(private val repo: MediaRepository) : ViewModel() {
 
     init {
         repo.scan()
+        repo.backfillCovers()
     }
 
     fun rescan() = repo.scan(force = true)

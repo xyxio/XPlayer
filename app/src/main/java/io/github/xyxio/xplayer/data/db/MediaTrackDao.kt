@@ -26,6 +26,9 @@ interface MediaTrackDao {
     @Query("UPDATE media_track SET lyricPath = :path WHERE id = :id")
     suspend fun updateLyricPath(id: Long, path: String?)
 
+    @Query("UPDATE media_track SET coverPath = :path WHERE id = :id")
+    suspend fun updateCoverPath(id: Long, path: String?)
+
     @Query("SELECT MIN(id) FROM media_track WHERE uploaded = 1")
     suspend fun minUploadedId(): Long?
 

@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import io.github.xyxio.xplayer.data.repo.MediaRepository
+import io.github.xyxio.xplayer.data.prefs.SongDisplayStore
 import io.github.xyxio.xplayer.domain.MediaKind
 import io.github.xyxio.xplayer.playback.PlayerViewModel
 import io.github.xyxio.xplayer.ui.library.LibraryScreen
@@ -56,7 +57,8 @@ private fun requiredPermissions(): Array<String> = when {
 fun XPlayerApp() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val repo = remember { MediaRepository.get(context) }
-    val libraryVm = remember { LibraryViewModel(repo) }
+    val displayStore = remember { SongDisplayStore.get(context) }
+    val libraryVm = remember { LibraryViewModel(repo, displayStore) }
     val playerVm = remember { PlayerViewModel(context, repo) }
     val videoVm = remember { VideoPlayerViewModel(context) }
 

@@ -80,6 +80,8 @@ dependencies {
     implementation(libs.media3.session)
     implementation(libs.media3.common)
 
+    implementation(libs.androidx.datastore.preferences)
+
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
