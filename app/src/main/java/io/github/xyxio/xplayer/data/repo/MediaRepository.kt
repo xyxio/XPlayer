@@ -1,7 +1,11 @@
 package io.github.xyxio.xplayer.data.repo
 
 import android.content.Context
+import android.net.Uri
 import io.github.xyxio.xplayer.data.db.MediaTrack
+import io.github.xyxio.xplayer.data.db.Playlist
+import io.github.xyxio.xplayer.data.db.PlaylistSong
+import io.github.xyxio.xplayer.data.db.PlaylistWithCount
 import io.github.xyxio.xplayer.data.db.XPlayerDatabase
 import io.github.xyxio.xplayer.data.scan.MediaScanner
 import io.github.xyxio.xplayer.domain.MediaKind
@@ -25,7 +29,9 @@ class MediaRepository private constructor(private val context: Context) {
 
     private val db = XPlayerDatabase.get(context)
     private val dao = db.mediaTrackDao()
+    private val playlistDao = db.playlistDao()
     private val scanner = MediaScanner(context.contentResolver)
+    private val importer = MusicImporter(context, context.contentResolver, dao)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -33,6 +39,8 @@ class MediaRepository private constructor(private val context: Context) {
     val scanState: StateFlow<ScanState> = _scanState.asStateFlow()
 
     fun observeTracks(kind: MediaKind): Flow<List<MediaTrack>> = dao.observeByKind(kind.value)
+    /** 音乐 Tab「全部歌曲」：只显示用户上传的私有曲库 */
+    fun observeUploaded(): Flow<List<MediaTrack>> = dao.observeUploaded()
     fun observeAlbums(kind: MediaKind) = dao.observeAlbums(kind.value)
     fun observeArtists(kind: MediaKind) = dao.observeArtists(kind.value)
     fun observeFolders(kind: MediaKind) = dao.observeFolders(kind.value)
@@ -40,13 +48,63 @@ class MediaRepository private constructor(private val context: Context) {
     fun observeFavorites() = dao.observeFavorites()
     suspend fun track(id: Long) = dao.byId(id)
 
+    // ---------- 私有曲库导入 ----------
+    private val _importState = MutableStateFlow<ImportResult?>(null)
+    val importState: StateFlow<ImportResult?> = _importState.asStateFlow()
+
+    fun clearImportState() { _importState.value = null }
+
+    fun importSongs(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        scope.launch {
+            try {
+                _importState.value = importer.import(uris)
+            } catch (e: Exception) {
+                _importState.value = ImportResult(0, uris.size, 0)
+            }
+        }
+    }
+
+    /** 删除上传歌曲：私有文件 + 歌词 + 歌单关联 + 记录一并清理 */
+    fun deleteUploaded(track: MediaTrack) {
+        if (!track.uploaded) return
+        scope.launch {
+            runCatching { track.filePath?.let { java.io.File(it).delete() } }
+            runCatching { track.lyricPath?.let { java.io.File(it).delete() } }
+            playlistDao.removeTrackEverywhere(track.id)
+            dao.deleteUploaded(track.id)
+        }
+    }
+
+    // ---------- 歌单 ----------
+    fun observePlaylists(): Flow<List<PlaylistWithCount>> = playlistDao.observeWithCount()
+    fun observePlaylistSongs(id: Long): Flow<List<MediaTrack>> = playlistDao.observeSongs(id)
+    suspend fun playlist(id: Long): Playlist? = playlistDao.byId(id)
+
+    suspend fun createPlaylist(name: String): Long =
+        playlistDao.insert(Playlist(name = name.trim(), createdAt = System.currentTimeMillis()))
+
+    suspend fun renamePlaylist(id: Long, name: String) {
+        val p = playlistDao.byId(id) ?: return
+        playlistDao.update(p.copy(name = name.trim()))
+    }
+
+    suspend fun deletePlaylist(id: Long) = playlistDao.delete(id)
+
+    suspend fun addToPlaylist(playlistId: Long, trackIds: List<Long>) =
+        playlistDao.append(playlistId, trackIds, System.currentTimeMillis())
+
+    suspend fun removeFromPlaylist(playlistId: Long, trackId: Long) =
+        playlistDao.removeSong(playlistId, trackId)
+
     /** 触发一次后台扫描；重复调用无副作用（Running 时忽略） */
     fun scan(force: Boolean = false) {
         if (!force && _scanState.value == ScanState.Running) return
         _scanState.value = ScanState.Running
         scope.launch {
             try {
-                val tracks = scanner.scanAll()
+                // 音乐改为私有上传曲库，扫描只负责视频
+                val tracks = scanner.scanVideoOnly()
                 dao.sync(tracks)
                 _scanState.value = ScanState.Done(tracks.size)
             } catch (e: Exception) {

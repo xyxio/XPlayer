@@ -14,6 +14,14 @@ import java.io.File
 class LyricFinder(private val context: Context) {
 
     suspend fun findLyrics(track: MediaTrack): List<LyricLine>? = withContext(Dispatchers.IO) {
+        // 0) 导入歌曲随附的私有歌词（优先）
+        track.lyricPath?.let { lp ->
+            val f = File(lp)
+            if (f.isFile && f.canRead()) {
+                parseOrNull(runCatching { f.readBytes() }.getOrNull() ?: ByteArray(0))
+                    ?.let { return@withContext it }
+            }
+        }
         val dirPath = track.parentPath ?: ""
         val base = dirPath.substringAfterLast('/').let { fileName ->
             fileName.substringBeforeLast('.')

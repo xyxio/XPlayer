@@ -22,6 +22,9 @@ class MediaScanner(private val resolver: ContentResolver) {
     suspend fun scanAll(): List<MediaTrack> =
         scanAudio() + scanVideo()
 
+    /** 仅扫描视频（音乐改为用户主动上传的私有曲库） */
+    suspend fun scanVideoOnly(): List<MediaTrack> = scanVideo()
+
     private suspend fun scanAudio(): List<MediaTrack> = withContext(Dispatchers.IO) {
         val cols = mutableListOf(
             MediaStore.Audio.Media._ID,

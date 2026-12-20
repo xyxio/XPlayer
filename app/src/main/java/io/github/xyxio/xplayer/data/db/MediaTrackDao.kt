@@ -13,6 +13,28 @@ interface MediaTrackDao {
     @Query("SELECT * FROM media_track WHERE kind = :kind ORDER BY title COLLATE NOCASE ASC")
     fun observeByKind(kind: Int): Flow<List<MediaTrack>>
 
+    // ---------- 用户上传的私有曲库 ----------
+    @Query("SELECT * FROM media_track WHERE uploaded = 1 AND kind = 1 ORDER BY dateAdded DESC, title COLLATE NOCASE ASC")
+    fun observeUploaded(): Flow<List<MediaTrack>>
+
+    @Query("SELECT * FROM media_track WHERE uploaded = 1 AND displayName = :name LIMIT 1")
+    suspend fun findUploadedByName(name: String): MediaTrack?
+
+    @Query("SELECT * FROM media_track WHERE uploaded = 1")
+    suspend fun uploadedAll(): List<MediaTrack>
+
+    @Query("UPDATE media_track SET lyricPath = :path WHERE id = :id")
+    suspend fun updateLyricPath(id: Long, path: String?)
+
+    @Query("SELECT MIN(id) FROM media_track WHERE uploaded = 1")
+    suspend fun minUploadedId(): Long?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertUploaded(track: MediaTrack)
+
+    @Query("DELETE FROM media_track WHERE id = :id AND uploaded = 1")
+    suspend fun deleteUploaded(id: Long)
+
     @Query("SELECT * FROM media_track ORDER BY title COLLATE NOCASE ASC")
     fun observeAll(): Flow<List<MediaTrack>>
 
@@ -72,8 +94,12 @@ interface MediaTrackDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(tracks: List<MediaTrack>)
 
-    @Query("DELETE FROM media_track WHERE id NOT IN (:keepIds)")
+    /** 只清理扫描来的（uploaded=0）条目，上传歌曲不受重新扫描影响 */
+    @Query("DELETE FROM media_track WHERE uploaded = 0 AND id NOT IN (:keepIds)")
     suspend fun deleteMissing(keepIds: List<Long>)
+
+    @Query("DELETE FROM media_track WHERE uploaded = 0")
+    suspend fun deleteAllScanned()
 
     @Query("SELECT id FROM media_track")
     suspend fun allIds(): List<Long>
@@ -82,7 +108,7 @@ interface MediaTrackDao {
     suspend fun sync(tracks: List<MediaTrack>) {
         upsertAll(tracks)
         val keep = tracks.map { it.id }
-        if (keep.isNotEmpty()) deleteMissing(keep)
+        if (keep.isNotEmpty()) deleteMissing(keep) else deleteAllScanned()
     }
 }
 

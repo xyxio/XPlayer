@@ -1,0 +1,212 @@
+package io.github.xyxio.xplayer.data.repo
+
+import android.content.ContentResolver
+import android.content.Context
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Build
+import android.provider.OpenableColumns
+import io.github.xyxio.xplayer.data.db.MediaTrack
+import io.github.xyxio.xplayer.data.db.MediaTrackDao
+import io.github.xyxio.xplayer.domain.MediaKind
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+data class ImportResult(val imported: Int, val skipped: Int, val lyrics: Int) {
+    val summary: String
+        get() = buildString {
+            append(if (imported > 0) "已导入 $imported 首" else "没有导入新歌曲")
+            if (lyrics > 0) append("，附带歌词 $lyrics 份")
+            if (skipped > 0) append("，跳过 $skipped 个")
+        }
+}
+
+/**
+ * 私有曲库导入：把用户通过系统文件选择器选中的音频/歌词复制到应用私有目录
+ * （filesDir/music、filesDir/lyrics），并读取标签写入 media_track(uploaded=1)。
+ * 音频 id 取负数（-1, -2 …）避免与 MediaStore 正数 id 冲突。
+ */
+class MusicImporter(
+    private val context: Context,
+    private val resolver: ContentResolver,
+    private val dao: MediaTrackDao,
+) {
+    private val musicDir = File(context.filesDir, "music")
+    private val lyricsDir = File(context.filesDir, "lyrics")
+
+    suspend fun import(uris: List<Uri>): ImportResult = withContext(Dispatchers.IO) {
+        musicDir.mkdirs()
+        lyricsDir.mkdirs()
+        val audio = mutableListOf<Pair<Uri, String>>()
+        val lyrics = mutableListOf<Pair<Uri, String>>()
+        var skipped = 0
+        for (uri in uris) {
+            val name = displayName(uri)
+            if (name.isNullOrBlank()) { skipped++; continue }
+            when (name.substringAfterLast('.', "").lowercase()) {
+                in AUDIO_EXTS -> audio += uri to name
+                "lrc" -> lyrics += uri to name
+                else -> skipped++
+            }
+        }
+
+        var imported = 0
+        var nextId = (dao.minUploadedId() ?: 0L) - 1
+        val attachedIds = mutableSetOf<Long>()
+        // 先把歌词复制进私有目录：base(小写) -> 绝对路径
+        val copiedLyrics = mutableMapOf<String, String>()
+        for ((uri, name) in lyrics) {
+            val base = name.substringBeforeLast('.').trim()
+            if (base.isEmpty()) { skipped++; continue }
+            val target = File(lyricsDir, "$base.lrc")
+            if (copyTo(uri, target)) copiedLyrics[base.lowercase()] = target.absolutePath else skipped++
+        }
+        val consumedLyrics = mutableSetOf<String>()
+
+        for ((uri, name) in audio) {
+            val base = name.substringBeforeLast('.').trim()
+            val baseKey = base.lowercase()
+            val existing = dao.findUploadedByName(name)
+            if (existing != null) {
+                // 重复歌曲：跳过音频，但若这次选了新歌词则挂到已有条目上
+                val lp = copiedLyrics[baseKey]
+                if (lp != null && existing.lyricPath != lp) {
+                    dao.updateLyricPath(existing.id, lp)
+                    attachedIds += existing.id
+                }
+                consumedLyrics += baseKey
+                skipped++
+                continue
+            }
+            val target = File(musicDir, name)
+            if (!copyTo(uri, target)) { skipped++; continue }
+            val lyricPath = copiedLyrics[baseKey]
+                ?: File(lyricsDir, "$base.lrc").takeIf { it.isFile }?.absolutePath
+            if (lyricPath != null) consumedLyrics += baseKey
+            val track = readTrack(target, name, nextId--, lyricPath)
+            dao.insertUploaded(track)
+            imported++
+            if (lyricPath != null) attachedIds += track.id
+        }
+
+        // 单独导入的歌词（没和音频一起选）：按文件名匹配曲库里已有的歌
+        val remaining = copiedLyrics.filterKeys { it !in consumedLyrics }
+        if (remaining.isNotEmpty()) {
+            for (track in dao.uploadedAll()) {
+                val baseKey = track.displayName?.substringBeforeLast('.')?.trim()?.lowercase() ?: continue
+                val lp = remaining[baseKey] ?: continue
+                if (track.lyricPath != lp) {
+                    dao.updateLyricPath(track.id, lp)
+                    attachedIds += track.id
+                }
+            }
+        }
+        ImportResult(imported = imported, skipped = skipped, lyrics = attachedIds.size)
+    }
+
+    private fun readTrack(file: File, name: String, id: Long, lyricPath: String?): MediaTrack {
+        val base = name.substringBeforeLast('.')
+        val ext = name.substringAfterLast('.', "").lowercase()
+        var title: String? = null
+        var artist: String? = null
+        var album: String? = null
+        var duration = 0L
+        var bitrate = 0
+        var year = 0
+        var trackNo = 0
+        val mmr = MediaMetadataRetriever()
+        try {
+            mmr.setDataSource(file.absolutePath)
+            title = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.trim()
+                ?.takeIf { it.isNotEmpty() }
+            artist = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)?.trim()
+                ?.takeIf { it.isNotEmpty() && it != "<unknown>" }
+                ?: mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)?.trim()
+                    ?.takeIf { it.isNotEmpty() && it != "<unknown>" }
+            album = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)?.trim()
+                ?.takeIf { it.isNotEmpty() && it != "<unknown>" }
+            duration = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                bitrate = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull() ?: 0
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                year = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)?.toIntOrNull() ?: 0
+            }
+        } catch (_: Exception) {
+            // 标签读取失败不阻断导入，用文件名兜底
+        } finally {
+            runCatching { mmr.release() }
+        }
+        if (bitrate <= 0 && duration > 0) bitrate = (file.length() * 8 / duration).toInt()
+        return MediaTrack(
+            id = id,
+            kind = MediaKind.AUDIO.value,
+            title = title ?: base,
+            artist = artist,
+            album = album,
+            albumArtist = null,
+            durationMs = duration,
+            bitrate = bitrate,
+            size = file.length(),
+            year = year,
+            genre = null,
+            trackNumber = trackNo,
+            discNumber = 0,
+            mimeType = MIME_BY_EXT[ext],
+            filePath = file.absolutePath,
+            parentPath = musicDir.absolutePath,
+            displayName = name,
+            dateModified = file.lastModified() / 1000,
+            dateAdded = System.currentTimeMillis(),
+            uploaded = true,
+            lyricPath = lyricPath,
+        )
+    }
+
+    private fun displayName(uri: Uri): String? {
+        runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val n = c.getString(0)
+                    if (!n.isNullOrBlank()) return sanitize(n)
+                }
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }?.let(::sanitize)
+    }
+
+    private fun sanitize(name: String): String =
+        name.replace('/', '_').replace('\\', '_').trim().trimStart('.')
+
+    private fun copyTo(uri: Uri, target: File): Boolean = runCatching {
+        val input = resolver.openInputStream(uri) ?: return false
+        input.use { ins ->
+            val tmp = File(target.parentFile, target.name + ".part")
+            tmp.outputStream().use { out -> ins.copyTo(out) }
+            if (target.exists()) target.delete()
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+        }
+        target.length() > 0
+    }.getOrDefault(false)
+
+    companion object {
+        private val AUDIO_EXTS = setOf("mp3", "flac", "m4a", "aac", "wav", "ogg", "opus", "ape", "wma", "alac", "mka")
+        private val MIME_BY_EXT = mapOf(
+            "mp3" to "audio/mpeg",
+            "flac" to "audio/flac",
+            "m4a" to "audio/mp4",
+            "alac" to "audio/mp4",
+            "aac" to "audio/aac",
+            "wav" to "audio/wav",
+            "ogg" to "audio/ogg",
+            "opus" to "audio/ogg",
+            "ape" to "audio/ape",
+            "wma" to "audio/x-ms-wma",
+            "mka" to "audio/x-matroska",
+        )
+    }
+}

@@ -116,8 +116,11 @@ class PlayerViewModel(private val context: Context, private val repo: MediaRepos
             MediaItem.Builder()
                 .setMediaId(t.id.toString())
                 .setUri(
-                    if (t.kind == MediaKind.AUDIO.value) MediaScanner.audioUri(t.id)
-                    else MediaScanner.videoUri(t.id)
+                    when {
+                        t.uploaded && t.filePath != null -> android.net.Uri.fromFile(java.io.File(t.filePath))
+                        t.kind == MediaKind.AUDIO.value -> MediaScanner.audioUri(t.id)
+                        else -> MediaScanner.videoUri(t.id)
+                    }
                 )
                 .setMediaMetadata(
                     MediaMetadata.Builder()

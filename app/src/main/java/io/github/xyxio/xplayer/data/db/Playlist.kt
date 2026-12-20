@@ -1,0 +1,37 @@
+package io.github.xyxio.xplayer.data.db
+
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+/** 用户歌单 */
+@Entity(tableName = "playlist")
+data class Playlist(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    @ColumnInfo(defaultValue = "0") val createdAt: Long = 0,
+)
+
+/** 歌单 <-> 曲目 关联（trackId 引用 media_track.id，含负数 id 的上传歌曲） */
+@Entity(
+    tableName = "playlist_song",
+    primaryKeys = ["playlistId", "trackId"],
+    foreignKeys = [
+        ForeignKey(
+            entity = Playlist::class,
+            parentColumns = ["id"],
+            childColumns = ["playlistId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index("playlistId"), Index("trackId")],
+)
+data class PlaylistSong(
+    val playlistId: Long,
+    val trackId: Long,
+    /** 在歌单内的顺序 */
+    val position: Int,
+    val addedAt: Long = 0,
+)

@@ -50,4 +50,8 @@ data class MediaTrack(
     @ColumnInfo(defaultValue = "0") val isFavorite: Boolean = false,
     /** 断点续播位置 */
     @ColumnInfo(defaultValue = "0") val lastPositionMs: Long = 0,
+    /** 用户导入的私有曲库歌曲（文件存应用私有目录）；0=MediaStore 扫描，1=导入 */
+    @ColumnInfo(defaultValue = "0") val uploaded: Boolean = false,
+    /** 导入歌曲随附的私有 .lrc 绝对路径（歌词优先读取） */
+    val lyricPath: String? = null,
 )
