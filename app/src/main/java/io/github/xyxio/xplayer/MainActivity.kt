@@ -8,19 +8,23 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import io.github.xyxio.xplayer.data.repo.MediaRepository
+import io.github.xyxio.xplayer.playback.PlayerViewModel
 import io.github.xyxio.xplayer.ui.library.LibraryScreen
 import io.github.xyxio.xplayer.ui.library.LibraryViewModel
+import io.github.xyxio.xplayer.ui.player.PlayerScreen
 import io.github.xyxio.xplayer.ui.theme.XPlayerTheme
 
 class MainActivity : ComponentActivity() {
@@ -28,7 +32,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             XPlayerTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
+                androidx.compose.material3.Surface(modifier = Modifier.fillMaxSize()) {
                     XPlayerApp()
                 }
             }
@@ -37,8 +41,11 @@ class MainActivity : ComponentActivity() {
 }
 
 private fun requiredPermissions(): Array<String> = when {
-    Build.VERSION.SDK_INT >= 33 ->
-        arrayOf(Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.READ_MEDIA_VIDEO)
+    Build.VERSION.SDK_INT >= 33 -> arrayOf(
+        Manifest.permission.READ_MEDIA_AUDIO,
+        Manifest.permission.READ_MEDIA_VIDEO,
+        Manifest.permission.POST_NOTIFICATIONS,
+    )
     else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
 }
 
@@ -46,7 +53,8 @@ private fun requiredPermissions(): Array<String> = when {
 fun XPlayerApp() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val repo = remember { MediaRepository.get(context) }
-    val viewModel = remember { LibraryViewModel(repo) }
+    val libraryVm = remember { LibraryViewModel(repo) }
+    val playerVm = remember { PlayerViewModel(context, repo) }
 
     var granted by remember {
         mutableStateOf(
@@ -67,14 +75,24 @@ fun XPlayerApp() {
         if (granted) repo.scan()
     }
 
-    if (granted) {
-        LibraryScreen(viewModel)
-    } else {
-        androidx.compose.foundation.layout.Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = androidx.compose.ui.Alignment.Center,
-        ) {
-            androidx.compose.material3.Text("需要媒体读取权限，请允许后重进")
+    var showPlayer by remember { mutableStateOf(false) }
+
+    if (!granted) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("需要媒体读取权限，请允许后重进")
         }
+        return
+    }
+
+    if (showPlayer) {
+        PlayerScreen(viewModel = playerVm, onBack = { showPlayer = false })
+    } else {
+        LibraryScreen(
+            viewModel = libraryVm,
+            onPlay = { tracks, index ->
+                playerVm.playQueue(tracks, index)
+                showPlayer = true
+            },
+        )
     }
 }

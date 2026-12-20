@@ -53,7 +53,11 @@ private val TABS = listOf("歌曲", "专辑", "艺人", "文件夹")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LibraryScreen(viewModel: LibraryViewModel, onOpenFolder: (String) -> Unit = {}) {
+fun LibraryScreen(
+    viewModel: LibraryViewModel,
+    onPlay: (List<MediaTrack>, Int) -> Unit = { _, _ -> },
+    onOpenPlayer: () -> Unit = {},
+) {
     val kind by viewModel.kind.collectAsState()
     val scanState by viewModel.scanState.collectAsState()
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -103,7 +107,7 @@ fun LibraryScreen(viewModel: LibraryViewModel, onOpenFolder: (String) -> Unit = 
             }
 
             when (tab) {
-                0 -> SongsTab(viewModel)
+                0 -> SongsTab(viewModel, onPlay)
                 1 -> {
                     val albums by viewModel.albums.collectAsState()
                     SimpleListTab(albums.map { it.name to it.count }, "专辑")
@@ -112,14 +116,14 @@ fun LibraryScreen(viewModel: LibraryViewModel, onOpenFolder: (String) -> Unit = 
                     val artists by viewModel.artists.collectAsState()
                     SimpleListTab(artists.map { it.name to it.count }, "艺人")
                 }
-                3 -> FoldersTab(viewModel, onOpenFolder)
+                3 -> FoldersTab(viewModel, onPlay)
             }
         }
     }
 }
 
 @Composable
-private fun SongsTab(viewModel: LibraryViewModel) {
+private fun SongsTab(viewModel: LibraryViewModel, onPlay: (List<MediaTrack>, Int) -> Unit) {
     val tracks by viewModel.tracks.collectAsState()
     if (tracks.isEmpty()) {
         EmptyHint()
@@ -127,13 +131,13 @@ private fun SongsTab(viewModel: LibraryViewModel) {
     }
     LazyColumn(contentPadding = PaddingValues(vertical = 4.dp)) {
         items(tracks, key = { it.id }) { track ->
-            TrackRow(track)
+            TrackRow(track, onClick = { onPlay(tracks, tracks.indexOf(track)) })
         }
     }
 }
 
 @Composable
-private fun TrackRow(track: MediaTrack) {
+private fun TrackRow(track: MediaTrack, onClick: () -> Unit) {
     ListItem(
         headlineContent = { Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
@@ -154,7 +158,7 @@ private fun TrackRow(track: MediaTrack) {
                 tint = MaterialTheme.colorScheme.primary,
             )
         },
-        modifier = Modifier.clickable { /* M3 接播放 */ },
+        modifier = Modifier.clickable(onClick = onClick),
     )
 }
 
@@ -175,8 +179,9 @@ private fun SimpleListTab(rows: List<Pair<String, Int>>, label: String) {
 }
 
 @Composable
-private fun FoldersTab(viewModel: LibraryViewModel, onOpenFolder: (String) -> Unit) {
+private fun FoldersTab(viewModel: LibraryViewModel, onPlay: (List<MediaTrack>, Int) -> Unit) {
     val folders by viewModel.folders.collectAsState()
+    val tracks by viewModel.tracks.collectAsState()
     if (folders.isEmpty()) {
         EmptyHint("文件夹")
         return
@@ -195,7 +200,10 @@ private fun FoldersTab(viewModel: LibraryViewModel, onOpenFolder: (String) -> Un
                     )
                 },
                 leadingContent = { Icon(Icons.Default.Folder, contentDescription = null) },
-                modifier = Modifier.clickable { onOpenFolder(folder.path) },
+                modifier = Modifier.clickable {
+                    val inFolder = tracks.filter { it.parentPath == folder.path }
+                    if (inFolder.isNotEmpty()) onPlay(inFolder, 0)
+                },
             )
         }
     }
