@@ -5,6 +5,7 @@ import android.net.Uri
 import io.github.xyxio.xplayer.data.db.MediaTrack
 import io.github.xyxio.xplayer.data.db.Playlist
 import io.github.xyxio.xplayer.data.db.PlaylistSong
+import io.github.xyxio.xplayer.data.db.PlaylistType
 import io.github.xyxio.xplayer.data.db.PlaylistWithCount
 import io.github.xyxio.xplayer.data.db.XPlayerDatabase
 import io.github.xyxio.xplayer.data.scan.MediaScanner
@@ -83,12 +84,13 @@ class MediaRepository private constructor(private val context: Context) {
     }
 
     // ---------- 歌单 ----------
-    fun observePlaylists(): Flow<List<PlaylistWithCount>> = playlistDao.observeWithCount()
+    fun observePlaylists(type: Int = PlaylistType.SONG): Flow<List<PlaylistWithCount>> =
+        playlistDao.observeWithCount(type)
     fun observePlaylistSongs(id: Long): Flow<List<MediaTrack>> = playlistDao.observeSongs(id)
     suspend fun playlist(id: Long): Playlist? = playlistDao.byId(id)
 
-    suspend fun createPlaylist(name: String): Long =
-        playlistDao.insert(Playlist(name = name.trim(), createdAt = System.currentTimeMillis()))
+    suspend fun createPlaylist(name: String, type: Int = PlaylistType.SONG): Long =
+        playlistDao.insert(Playlist(name = name.trim(), createdAt = System.currentTimeMillis(), type = type))
 
     suspend fun renamePlaylist(id: Long, name: String) {
         val p = playlistDao.byId(id) ?: return
@@ -103,6 +105,14 @@ class MediaRepository private constructor(private val context: Context) {
     suspend fun removeFromPlaylist(playlistId: Long, trackId: Long) =
         playlistDao.removeSong(playlistId, trackId)
 
+    // ---------- 视频最近播放 ----------
+    fun observeRecentVideos(limit: Int = 50): Flow<List<MediaTrack>> = dao.observeRecentVideos(limit)
+
+    /** 播放视频时记录最近播放时间（驱动最近播放列表排序） */
+    fun markVideoPlayed(id: Long) {
+        scope.launch { runCatching { dao.bumpPlayCount(id, System.currentTimeMillis()) } }
+    }
+
     /** 触发一次后台扫描；重复调用无副作用（Running 时忽略） */
     fun scan(force: Boolean = false) {
         if (!force && _scanState.value == ScanState.Running) return
@@ -112,6 +122,7 @@ class MediaRepository private constructor(private val context: Context) {
                 // 音乐改为私有上传曲库，扫描只负责视频
                 val tracks = scanner.scanVideoOnly()
                 dao.sync(tracks)
+                playlistDao.pruneMissing()
                 _scanState.value = ScanState.Done(tracks.size)
             } catch (e: Exception) {
                 _scanState.value = ScanState.Failed(e.message ?: e.javaClass.simpleName)

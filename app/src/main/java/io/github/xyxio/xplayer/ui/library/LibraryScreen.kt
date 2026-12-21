@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
@@ -85,7 +87,6 @@ import coil3.compose.AsyncImage
 import java.io.File
 
 private val AUDIO_TABS = listOf("全部歌曲", "歌单")
-private val VIDEO_TABS = listOf("视频", "专辑", "艺人", "文件夹")
 
 @Composable
 fun LibraryScreen(
@@ -104,6 +105,13 @@ fun LibraryScreen(
     val selectedPlaylistName by viewModel.selectedPlaylistName.collectAsState()
     val importState by viewModel.importState.collectAsState()
     val display by viewModel.display.collectAsState()
+    val videoPlaylists by viewModel.videoPlaylists.collectAsState()
+    val selectedVideoPlaylist by viewModel.selectedVideoPlaylist.collectAsState()
+    val videoPlaylistSongs by viewModel.videoPlaylistSongs.collectAsState()
+    val selectedVideoPlaylistName by viewModel.selectedVideoPlaylistName.collectAsState()
+    val showRecentVideos by viewModel.showRecentVideos.collectAsState()
+    val recentVideos by viewModel.recentVideos.collectAsState()
+    val videoTracks by viewModel.tracks.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(importState) {
@@ -122,6 +130,13 @@ fun LibraryScreen(
     var deleteTarget by remember { mutableStateOf<PlaylistWithCount?>(null) }
     var deleteSongTarget by remember { mutableStateOf<MediaTrack?>(null) }
     var showDisplaySettings by remember { mutableStateOf(false) }
+    // 视频播放单 / 最近播放 弹窗状态
+    var showCreateVideoPlaylist by remember { mutableStateOf(false) }
+    var pendingVideoTracks by remember { mutableStateOf<List<MediaTrack>>(emptyList()) }
+    var videoRenameTarget by remember { mutableStateOf<PlaylistWithCount?>(null) }
+    var videoDeleteTarget by remember { mutableStateOf<PlaylistWithCount?>(null) }
+    var addVideosTo by remember { mutableStateOf<Long?>(null) }
+    var addVideoToPlaylistFor by remember { mutableStateOf<MediaTrack?>(null) }
 
     val importPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
@@ -131,6 +146,9 @@ fun LibraryScreen(
 
     val isAudio = kind == MediaKind.AUDIO
     val inPlaylistDetail = isAudio && tab == 1 && selectedPlaylist != null
+    val inVideoDetail = !isAudio && selectedVideoPlaylist != null
+    val inRecentVideos = !isAudio && showRecentVideos
+    val inVideoRoot = !isAudio && !inVideoDetail && !inRecentVideos
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -150,6 +168,27 @@ fun LibraryScreen(
                     onClick = { addSongsTo = selectedPlaylist },
                 ) {
                     Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "添加歌曲")
+                }
+                inVideoRoot -> Column(horizontalAlignment = Alignment.End) {
+                    // MX 式：右下角「最近播放」直达按钮
+                    FloatingActionButton(
+                        onClick = { viewModel.openRecentVideos() },
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    ) {
+                        Icon(Icons.Default.History, contentDescription = "最近播放")
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    ExtendedFloatingActionButton(
+                        onClick = { showCreateVideoPlaylist = true },
+                        icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                        text = { Text("新建播放单") },
+                    )
+                }
+                inVideoDetail -> FloatingActionButton(
+                    onClick = { addVideosTo = selectedVideoPlaylist },
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "添加视频")
                 }
             }
         },
@@ -221,22 +260,26 @@ fun LibraryScreen(
                     }
                 }
             } else {
-                TabRow(selectedTabIndex = tab) {
-                    VIDEO_TABS.forEachIndexed { i, t ->
-                        Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) })
-                    }
-                }
-                when (tab) {
-                    0 -> VideoListTab(viewModel, onPlay)
-                    1 -> {
-                        val albums by viewModel.albums.collectAsState()
-                        SimpleListTab(albums.map { it.name to it.count }, "专辑")
-                    }
-                    2 -> {
-                        val artists by viewModel.artists.collectAsState()
-                        SimpleListTab(artists.map { it.name to it.count }, "艺人")
-                    }
-                    else -> FoldersTab(viewModel, onPlay)
+                // 视频页：无导航栏，只有「视频播放单」；右下角为最近播放 + 新建播放单
+                when {
+                    inRecentVideos -> RecentVideosTab(
+                        videos = recentVideos,
+                        onBack = { viewModel.closeRecentVideos() },
+                        onPlay = { list, idx -> onPlay(list, idx) },
+                    )
+                    inVideoDetail -> VideoPlaylistDetailTab(
+                        name = selectedVideoPlaylistName,
+                        videos = videoPlaylistSongs,
+                        onBack = { viewModel.closeVideoPlaylist() },
+                        onPlay = { list, idx -> onPlay(list, idx) },
+                        onRemove = { track -> viewModel.removeFromVideoPlaylist(selectedVideoPlaylist!!, track.id) },
+                    )
+                    else -> VideoPlaylistListTab(
+                        playlists = videoPlaylists,
+                        onOpen = { viewModel.openVideoPlaylist(it) },
+                        onRename = { videoRenameTarget = it },
+                        onDelete = { videoDeleteTarget = it },
+                    )
                 }
             }
         }
@@ -339,6 +382,82 @@ fun LibraryScreen(
             dismissButton = { TextButton(onClick = { deleteSongTarget = null }) { Text("取消") } },
         )
     }
+
+    // ---------- 视频播放单 / 最近播放 弹窗 ----------
+    if (showCreateVideoPlaylist) {
+        NameDialog(
+            title = if (pendingVideoTracks.isEmpty()) "新建视频播放单" else "新建播放单并添加 ${pendingVideoTracks.size} 个视频",
+            initial = "",
+            confirmLabel = "创建",
+            label = "播放单名称",
+            placeholder = "例如：周末电影",
+            onDismiss = { showCreateVideoPlaylist = false; pendingVideoTracks = emptyList() },
+            onConfirm = { name ->
+                viewModel.createVideoPlaylist(name, addTracks = pendingVideoTracks)
+                pendingVideoTracks = emptyList()
+                showCreateVideoPlaylist = false
+            },
+        )
+    }
+
+    videoRenameTarget?.let { target ->
+        NameDialog(
+            title = "重命名播放单",
+            initial = target.name,
+            confirmLabel = "保存",
+            label = "播放单名称",
+            onDismiss = { videoRenameTarget = null },
+            onConfirm = { name ->
+                viewModel.renameVideoPlaylist(target.id, name)
+                videoRenameTarget = null
+            },
+        )
+    }
+
+    videoDeleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { videoDeleteTarget = null },
+            title = { Text("删除播放单") },
+            text = { Text("确定删除播放单「${target.name}」吗？不会删除手机里的视频文件。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.deleteVideoPlaylist(target.id)
+                    videoDeleteTarget = null
+                }) { Text("删除") }
+            },
+            dismissButton = { TextButton(onClick = { videoDeleteTarget = null }) { Text("取消") } },
+        )
+    }
+
+    addVideosTo?.let { pid ->
+        val existing = videoPlaylistSongs.map { it.id }.toSet()
+        AddVideosDialog(
+            videos = videoTracks,
+            existingIds = existing,
+            onDismiss = { addVideosTo = null },
+            onConfirm = { tracks ->
+                viewModel.addToVideoPlaylist(pid, tracks)
+                addVideosTo = null
+            },
+        )
+    }
+
+    addVideoToPlaylistFor?.let { video ->
+        AddToVideoPlaylistDialog(
+            video = video,
+            playlists = videoPlaylists,
+            onDismiss = { addVideoToPlaylistFor = null },
+            onPick = { pid ->
+                viewModel.addToVideoPlaylist(pid, listOf(video))
+                addVideoToPlaylistFor = null
+            },
+            onCreateNew = {
+                pendingVideoTracks = listOf(video)
+                addVideoToPlaylistFor = null
+                showCreateVideoPlaylist = true
+            },
+        )
+    }
 }
 
 // ---------- 全部歌曲 ----------
@@ -358,7 +477,7 @@ private fun AllSongsTab(
         return
     }
     LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
-        items(tracks, key = { it.id }) { track ->
+        itemsIndexed(tracks, key = { _, t -> t.id }) { i, track ->
             TrackRow(
                 track = track,
                 display = display,
@@ -371,8 +490,19 @@ private fun AllSongsTab(
                     )
                 },
             )
+            if (i < tracks.lastIndex) RowSeparator()
         }
     }
+}
+
+/** 行间细分隔线：左右缩进对齐文字，歌曲/视频列表用，避免行与行糊成一片 */
+@Composable
+private fun RowSeparator() {
+    HorizontalDivider(
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp),
+        thickness = 0.5.dp,
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+    )
 }
 
 /**
@@ -576,7 +706,7 @@ private fun PlaylistDetailTab(
             )
         } else {
             LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
-                items(songs, key = { it.id }) { track ->
+                itemsIndexed(songs, key = { _, t -> t.id }) { i, track ->
                     TrackRow(
                         track = track,
                         display = display,
@@ -591,6 +721,7 @@ private fun PlaylistDetailTab(
                             }
                         },
                     )
+                    if (i < songs.lastIndex) RowSeparator()
                 }
             }
         }
@@ -685,6 +816,8 @@ private fun NameDialog(
     title: String,
     initial: String,
     confirmLabel: String,
+    label: String = "歌单名称",
+    placeholder: String = "例如：通勤路上",
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
@@ -697,8 +830,8 @@ private fun NameDialog(
                 value = text,
                 onValueChange = { text = it },
                 singleLine = true,
-                label = { Text("歌单名称") },
-                placeholder = { Text("例如：通勤路上") },
+                label = { Text(label) },
+                placeholder = { Text(placeholder) },
                 modifier = Modifier.fillMaxWidth(),
             )
         },
@@ -822,66 +955,268 @@ private fun AddSongsDialog(
     )
 }
 
-// ---------- 视频相关（保持原有视图） ----------
+// ---------- 视频播放单（视频页无导航栏） ----------
+/** 视频播放单列表：每行只有名称 + 视频数，与歌单一致（无图标） */
 @Composable
-private fun VideoListTab(viewModel: LibraryViewModel, onPlay: (List<MediaTrack>, Int) -> Unit) {
-    val tracks by viewModel.tracks.collectAsState()
-    if (tracks.isEmpty()) {
-        EmptyHint(title = "还没有视频", subtitle = "把视频放到手机 Movies 等目录后重新打开应用")
+private fun VideoPlaylistListTab(
+    playlists: List<PlaylistWithCount>,
+    onOpen: (Long) -> Unit,
+    onRename: (PlaylistWithCount) -> Unit,
+    onDelete: (PlaylistWithCount) -> Unit,
+) {
+    if (playlists.isEmpty()) {
+        EmptyHint(
+            title = "还没有视频播放单",
+            subtitle = "点右下角「新建播放单」，把视频整理成自己的播放单\n也可以点右下角的历史按钮查看最近播放",
+        )
         return
     }
-    LazyColumn(contentPadding = PaddingValues(vertical = 4.dp)) {
-        items(tracks, key = { it.id }) { track ->
-            TrackRow(track = track, isAudioRow = false, onClick = { onPlay(tracks, tracks.indexOf(track)) })
-        }
-    }
-}
-
-@Composable
-private fun SimpleListTab(rows: List<Pair<String, Int>>, label: String) {
-    if (rows.isEmpty()) {
-        EmptyHint(title = "还没有$label", subtitle = "")
-        return
-    }
-    LazyColumn {
-        items(rows, key = { it.first }) { (name, count) ->
+    LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 180.dp)) {
+        items(playlists, key = { it.id }) { pl ->
+            var menu by remember { mutableStateOf(false) }
             ListItem(
-                headlineContent = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                trailingContent = { Text("$count", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                headlineContent = { Text(pl.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                supportingContent = { Text("${pl.count} 个视频") },
+                trailingContent = {
+                    Box {
+                        IconButton(onClick = { menu = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "更多")
+                        }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("重命名") },
+                                leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                                onClick = { menu = false; onRename(pl) },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("删除播放单") },
+                                leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
+                                onClick = { menu = false; onDelete(pl) },
+                            )
+                        }
+                    }
+                },
+                modifier = Modifier.clickable { onOpen(pl.id) },
             )
         }
     }
 }
 
+/** 视频播放单详情：按播放单顺序列出视频，可整单播放/移出 */
 @Composable
-private fun FoldersTab(viewModel: LibraryViewModel, onPlay: (List<MediaTrack>, Int) -> Unit) {
-    val folders by viewModel.folders.collectAsState()
-    val tracks by viewModel.tracks.collectAsState()
-    if (folders.isEmpty()) {
-        EmptyHint(title = "还没有文件夹", subtitle = "")
-        return
-    }
-    LazyColumn {
-        items(folders, key = { it.path }) { folder ->
-            ListItem(
-                headlineContent = {
-                    Text(folder.path.substringAfterLast('/'), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                },
-                supportingContent = {
-                    Text(
-                        "${folder.count} 项 · ${formatDuration(folder.totalDurationMs)}",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+private fun VideoPlaylistDetailTab(
+    name: String,
+    videos: List<MediaTrack>,
+    onBack: () -> Unit,
+    onPlay: (List<MediaTrack>, Int) -> Unit,
+    onRemove: (MediaTrack) -> Unit,
+) {
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回播放单列表")
+            }
+            Text(
+                name.ifEmpty { "播放单" },
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                "${videos.size} 个",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        HorizontalDivider()
+        if (videos.isEmpty()) {
+            EmptyHint(
+                title = "播放单还是空的",
+                subtitle = "点右下角按钮，从手机视频里挑选视频加入播放单",
+            )
+        } else {
+            LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
+                itemsIndexed(videos, key = { _, v -> v.id }) { i, video ->
+                    TrackRow(
+                        track = video,
+                        isAudioRow = false,
+                        onClick = { onPlay(videos, i) },
+                        trailing = {
+                            IconButton(onClick = { onRemove(video) }) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = "移出播放单",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        },
                     )
-                },
-                leadingContent = { Icon(Icons.Default.Folder, contentDescription = null) },
-                modifier = Modifier.clickable {
-                    val inFolder = tracks.filter { it.parentPath == folder.path }
-                    if (inFolder.isNotEmpty()) onPlay(inFolder, 0)
-                },
-            )
+                    if (i < videos.lastIndex) RowSeparator()
+                }
+            }
         }
     }
+}
+
+/** 最近播放页：按最近播放时间倒序，最多 50 个 */
+@Composable
+private fun RecentVideosTab(
+    videos: List<MediaTrack>,
+    onBack: () -> Unit,
+    onPlay: (List<MediaTrack>, Int) -> Unit,
+) {
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回视频播放单")
+            }
+            Text(
+                "最近播放",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                "${videos.size} 个",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        HorizontalDivider()
+        if (videos.isEmpty()) {
+            EmptyHint(
+                title = "还没有播放记录",
+                subtitle = "在播放单里点开一个视频，就会出现在这里",
+            )
+        } else {
+            LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
+                itemsIndexed(videos, key = { _, v -> v.id }) { i, video ->
+                    TrackRow(
+                        track = video,
+                        isAudioRow = false,
+                        onClick = { onPlay(videos, i) },
+                    )
+                    if (i < videos.lastIndex) RowSeparator()
+                }
+            }
+        }
+    }
+}
+
+/** 添加视频到播放单：多选勾选手机里的视频 */
+@Composable
+private fun AddVideosDialog(
+    videos: List<MediaTrack>,
+    existingIds: Set<Long>,
+    onDismiss: () -> Unit,
+    onConfirm: (List<MediaTrack>) -> Unit,
+) {
+    val candidates = videos.filter { it.id !in existingIds }
+    val selected = remember { mutableStateOf(setOf<Long>()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("添加视频到播放单") },
+        text = {
+            if (candidates.isEmpty()) {
+                Text(
+                    if (videos.isEmpty()) "手机里还没有视频，请先把视频放到 Movies 等目录"
+                    else "手机里的视频都已在播放单中",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+                    candidates.forEach { video ->
+                        val checked = video.id in selected.value
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                selected.value = if (checked) selected.value - video.id else selected.value + video.id
+                            }.padding(vertical = 4.dp),
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { on ->
+                                    selected.value = if (on) selected.value + video.id else selected.value - video.id
+                                },
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(video.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    formatDuration(video.durationMs),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(candidates.filter { it.id in selected.value }) },
+                enabled = selected.value.isNotEmpty(),
+            ) { Text("添加") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
+
+/** 单个视频 → 添加到播放单（列表只显示名称+视频数，无图标） */
+@Composable
+private fun AddToVideoPlaylistDialog(
+    video: MediaTrack,
+    playlists: List<PlaylistWithCount>,
+    onDismiss: () -> Unit,
+    onPick: (Long) -> Unit,
+    onCreateNew: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("添加到播放单") },
+        text = {
+            Column {
+                Text(
+                    video.title,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(8.dp))
+                if (playlists.isEmpty()) {
+                    Text("还没有播放单，先新建一个吧", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
+                        playlists.forEach { pl ->
+                            ListItem(
+                                headlineContent = { Text(pl.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                supportingContent = { Text("${pl.count} 个视频") },
+                                modifier = Modifier.clickable { onPick(pl.id) },
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                TextButton(onClick = onCreateNew, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.Add, contentDescription = null)
+                    Spacer(Modifier.size(8.dp))
+                    Text("新建播放单并添加")
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    )
 }
 
 @Composable

@@ -100,6 +100,8 @@ fun XPlayerApp() {
             viewModel = libraryVm,
             onPlay = { tracks, index ->
                 if (tracks.getOrNull(index)?.kind == MediaKind.VIDEO.value) {
+                    // 记录最近播放（驱动「最近播放」列表）
+                    tracks.getOrNull(index)?.let { libraryVm.markVideoPlayed(it.id) }
                     videoVm.play(tracks, index)
                     showVideo = true
                 } else {

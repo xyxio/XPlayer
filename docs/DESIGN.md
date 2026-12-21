@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1~M9 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面 均装机验证）· 最后更新 2026-12-21
+> 状态：M1~M10 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放 均装机验证）· 最后更新 2026-12-21
 
 ## 1. 目标与边界
 
@@ -86,6 +86,12 @@ LyricEntry (trackId, source, format, data)    ← 缓存歌词
   - 歌曲行 `TrackRow` 按设置渲染：封面列（真实内嵌封面或占位图标）、副信息 `歌手 · 专辑 · 时长 · 码率 · 格式` 按开关拼接；歌单详情页同样遵循
   - 内嵌封面：导入时 `MediaMetadataRetriever.getEmbeddedPicture()` 提取到 `files/covers/<id>.img`（Room v3 `coverPath` 列，迁移 2→3）；已有歌曲启动时 `backfillCovers()` 回填；删除歌曲一并清理；播放页大图也显示真实封面
   - 歌单列表行与「添加到歌单」弹窗去掉歌单图标，只显示歌单名 + 歌曲数
+- **M10 视频播放单 + 最近播放 + 行分隔线**：
+  - 视频 Tab 移除原「视频 / 专辑 / 艺人 / 文件夹」导航栏，只保留**视频播放单**列表；`playlist.type`（0=歌曲歌单，1=视频播放单）复用同一套表与 `playlist_song` 关联，Room v4 迁移 `ALTER TABLE playlist ADD COLUMN type INTEGER NOT NULL DEFAULT 0`
+  - 视频播放单支持：新建（创建后直接进入详情）、重命名、删除（不删视频文件）、从手机视频多选添加、移出、整单顺序播放、单个视频「添加到播放单」
+  - 右下角仿 MX Player 的**最近播放**直达按钮（`History` 图标，位于新建播放单 FAB 上方）：点击进入最近播放页，按 `lastPlayedAt DESC` 显示最近播放过的视频（最多 50 个），点击即可直接播放；播放视频时 `MainActivity` 调用 `libraryVm.markVideoPlayed(id)` 写入 `bumpPlayCount`
+  - 列表行间分隔线 `RowSeparator`：歌曲「全部歌曲」、歌单详情、视频播放单详情、最近播放页统一使用（0.5dp，左右 16dp 缩进，`outlineVariant` 50% 透明）
+  - 扫描后 `playlistDao.pruneMissing()` 清理已不存在的曲目关联
 
 ## 8. M7 数据模型补充（私有曲库）
 

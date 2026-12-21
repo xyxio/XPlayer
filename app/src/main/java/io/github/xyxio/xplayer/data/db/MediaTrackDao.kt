@@ -93,6 +93,13 @@ interface MediaTrackDao {
     @Query("SELECT * FROM media_track WHERE isFavorite = 1 ORDER BY lastPlayedAt DESC")
     fun observeFavorites(): Flow<List<MediaTrack>>
 
+    // ---------- 最近播放（视频） ----------
+    @Query(
+        "SELECT * FROM media_track WHERE kind = 2 AND lastPlayedAt > 0 " +
+            "ORDER BY lastPlayedAt DESC LIMIT :limit"
+    )
+    fun observeRecentVideos(limit: Int = 50): Flow<List<MediaTrack>>
+
     // ---------- 扫描同步 ----------
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(tracks: List<MediaTrack>)

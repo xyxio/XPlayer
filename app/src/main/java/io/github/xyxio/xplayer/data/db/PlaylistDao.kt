@@ -12,17 +12,19 @@ data class PlaylistWithCount(val id: Long, val name: String, val count: Int)
 @Dao
 interface PlaylistDao {
 
-    @Query("SELECT * FROM playlist ORDER BY createdAt DESC")
-    fun observeAll(): Flow<List<Playlist>>
+    @Query("SELECT * FROM playlist WHERE type = :type ORDER BY createdAt DESC")
+    fun observeAll(type: Int = PlaylistType.SONG): Flow<List<Playlist>>
 
+    /** 按类型统计曲目数的播放单列表（视频播放单同样复用 playlist_song） */
     @Query(
         """
         SELECT p.id AS id, p.name AS name, COUNT(ps.trackId) AS count
         FROM playlist p LEFT JOIN playlist_song ps ON ps.playlistId = p.id
+        WHERE p.type = :type
         GROUP BY p.id ORDER BY p.createdAt DESC
         """
     )
-    fun observeWithCount(): Flow<List<PlaylistWithCount>>
+    fun observeWithCount(type: Int = PlaylistType.SONG): Flow<List<PlaylistWithCount>>
 
     @Insert
     suspend fun insert(playlist: Playlist): Long
@@ -50,6 +52,16 @@ interface PlaylistDao {
     @Query("SELECT COUNT(*) FROM playlist_song WHERE playlistId = :playlistId")
     suspend fun songCount(playlistId: Long): Int
 
+    /** 只统计仍存在于 media_track 的曲目（视频被删除后不计入） */
+    @Query(
+        """
+        SELECT COUNT(*) FROM playlist_song ps
+        JOIN media_track t ON t.id = ps.trackId
+        WHERE ps.playlistId = :playlistId
+        """
+    )
+    suspend fun liveCount(playlistId: Long): Int
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun addSongs(links: List<PlaylistSong>)
 
@@ -62,7 +74,11 @@ interface PlaylistDao {
     /** 追加到歌单尾部（position = 现有最大 +1） */
     @Transaction
     suspend fun append(playlistId: Long, trackIds: List<Long>, now: Long) {
-        val base = songCount(playlistId)
+        val base = liveCount(playlistId)
         addSongs(trackIds.mapIndexed { i, tid -> PlaylistSong(playlistId, tid, base + i, now) })
     }
+
+    /** 清理已不存在的曲目关联（扫描同步后调用） */
+    @Query("DELETE FROM playlist_song WHERE trackId NOT IN (SELECT id FROM media_track)")
+    suspend fun pruneMissing()
 }

@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.xyxio.xplayer.data.db.MediaTrack
+import io.github.xyxio.xplayer.data.db.PlaylistType
 import io.github.xyxio.xplayer.data.db.PlaylistWithCount
 import io.github.xyxio.xplayer.data.prefs.SongDisplaySettings
 import io.github.xyxio.xplayer.data.prefs.SongDisplayStore
@@ -49,6 +50,11 @@ class LibraryViewModel(
 
     fun setKind(kind: MediaKind) {
         _kind.value = kind
+        if (kind == MediaKind.VIDEO) {
+            // 回到视频根页：播放单列表（不保留上次的播放单/最近播放视图）
+            _selectedVideoPlaylist.value = null
+            _showRecentVideos.value = false
+        }
     }
 
     /** 视频列表（MediaStore 扫描） */
@@ -133,4 +139,75 @@ class LibraryViewModel(
     fun removeFromPlaylist(playlistId: Long, trackId: Long) {
         viewModelScope.launch { repo.removeFromPlaylist(playlistId, trackId) }
     }
+
+    // ---------- 视频播放单（复用 playlist 表，type=VIDEO） ----------
+    val videoPlaylists: StateFlow<List<PlaylistWithCount>> = repo.observePlaylists(PlaylistType.VIDEO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _selectedVideoPlaylist = MutableStateFlow<Long?>(null)
+    val selectedVideoPlaylist: StateFlow<Long?> = _selectedVideoPlaylist.asStateFlow()
+
+    val videoPlaylistSongs: StateFlow<List<MediaTrack>> = _selectedVideoPlaylist
+        .flatMapLatest { id -> if (id == null) flowOf(emptyList()) else repo.observePlaylistSongs(id) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val selectedVideoPlaylistName: StateFlow<String> = _selectedVideoPlaylist
+        .flatMapLatest { id ->
+            if (id == null) flowOf("") else repo.observePlaylists(PlaylistType.VIDEO).map { list ->
+                list.firstOrNull { it.id == id }?.name ?: ""
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
+
+    fun openVideoPlaylist(id: Long) {
+        _showRecentVideos.value = false
+        _selectedVideoPlaylist.value = id
+    }
+    fun closeVideoPlaylist() { _selectedVideoPlaylist.value = null }
+
+    fun createVideoPlaylist(name: String, addTracks: List<MediaTrack> = emptyList(), thenOpen: Boolean = true) {
+        viewModelScope.launch {
+            val id = repo.createPlaylist(name, PlaylistType.VIDEO)
+            if (addTracks.isNotEmpty()) repo.addToPlaylist(id, addTracks.map { it.id })
+            if (thenOpen) {
+                _showRecentVideos.value = false
+                _selectedVideoPlaylist.value = id
+            }
+        }
+    }
+
+    fun renameVideoPlaylist(id: Long, name: String) {
+        viewModelScope.launch { repo.renamePlaylist(id, name) }
+    }
+
+    fun deleteVideoPlaylist(id: Long) {
+        viewModelScope.launch {
+            repo.deletePlaylist(id)
+            if (_selectedVideoPlaylist.value == id) _selectedVideoPlaylist.value = null
+        }
+    }
+
+    fun addToVideoPlaylist(playlistId: Long, tracks: List<MediaTrack>) {
+        viewModelScope.launch { repo.addToPlaylist(playlistId, tracks.map { it.id }) }
+    }
+
+    fun removeFromVideoPlaylist(playlistId: Long, trackId: Long) {
+        viewModelScope.launch { repo.removeFromPlaylist(playlistId, trackId) }
+    }
+
+    // ---------- 视频最近播放 ----------
+    val recentVideos: StateFlow<List<MediaTrack>> = repo.observeRecentVideos()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _showRecentVideos = MutableStateFlow(false)
+    val showRecentVideos: StateFlow<Boolean> = _showRecentVideos.asStateFlow()
+
+    fun openRecentVideos() {
+        _selectedVideoPlaylist.value = null
+        _showRecentVideos.value = true
+    }
+
+    fun closeRecentVideos() { _showRecentVideos.value = false }
+
+    fun markVideoPlayed(id: Long) = repo.markVideoPlayed(id)
 }

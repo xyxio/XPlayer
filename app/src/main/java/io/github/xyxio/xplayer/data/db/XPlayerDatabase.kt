@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [MediaTrack::class, Playlist::class, PlaylistSong::class],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class XPlayerDatabase : RoomDatabase() {
@@ -53,13 +53,20 @@ abstract class XPlayerDatabase : RoomDatabase() {
             }
         }
 
+        /** v3 -> v4：歌单表增加 type（0=歌曲歌单，1=视频播放单） */
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE playlist ADD COLUMN type INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun get(context: Context): XPlayerDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     XPlayerDatabase::class.java,
                     "xplayer.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { instance = it }
