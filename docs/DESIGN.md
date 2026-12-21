@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1~M12 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题 均装机验证）· 最后更新 2026-12-21
+> 状态：M1~M13 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕 均装机验证）· 最后更新 2026-12-21
 
 ## 1. 目标与边界
 
@@ -97,6 +97,10 @@ LyricEntry (trackId, source, format, data)    ← 缓存歌词
   - 倍速：`PlayerViewModel.speed`（StateFlow）+ `setSpeed(v)`（0.5–2.0，`PlaybackParameters(v, 1.0f)` 保持音调），SharedPreferences `xplayer_playback` 持久化；起播/切歌/控制器就绪时重新应用。播放页底部「倍速 1.5x」AssistChip 打开 `SpeedDialog`：预设 `0.5/0.75/1.0/1.25/1.5/2.0` + 自定义输入（越界红字提示）+「恢复 1.0x」；非 1.0x 时徽标高亮
   - 定时播放：`PlayerViewModel.timer`（TimerUi: running/remainingMs/totalMs/exitAfterFinish）+ `startTimer(minutes)` / `cancelTimer()` / `setTimerExitAfterFinish()`；用 `SystemClock.elapsedRealtime()` 计算剩余、250ms 刷新倒计时；到点 `onTimerFinished()` 调 `controller.pause()`（保留进度），若「到点后退出应用」开启则 Toast 后结束进程（仿 APlayer ExitReceiver）。`TimerDialog`：预设 10/15/30/45/60/90 分钟 + 自定义 1–600 分钟 + 到点退出开关 + 进行中显示剩余/取消定时；进行中顶栏与底部按钮显示 `mm:ss` 倒计时
   - 主题：`Theme.kt` 改为固定 `darkColorScheme`（`primary = #7CC4FF` 浅蓝、`background/surface = #0E131A` 深蓝黑、`surfaceVariant = #1B2532`、`onSurfaceVariant = #9FB3C8`、`outlineVariant = #2B3A4C`），移除 `dynamicDarkColorScheme/dynamicLightColorScheme` 与 `isSystemInDarkTheme` 分支，避免随壁纸变暗绿；`themes.xml` 启动窗口改深色 + `colors.xml` 定义 `xplayer_background`
+- **M13 视频手势升级 + AI 识别字幕**（仿 B 站）：
+  - 手势（`VideoScreen.kt`）：单击=控制栏显隐；**双击=暂停/继续**（替换原双击 ±10s，±10s 保留为控制栏按钮）；**长按=临时 2.0x 倍速**（`detectTapGestures(onLongPress)` → `viewModel.beginBoost(2.0)`，独立 `pointerInput` 在 `PointerEventPass.Final` 观察所有指针抬起 → `endBoost()` 恢复用户倍速；顶部浅蓝胶囊「2.0x 倍速中」）；eof 后 `togglePause` 改为 seek 0 + 取消暂停（重播）
+  - AI 字幕 `video/asr/AsrEngine.kt`：内置 `assets/vosk-model-small-cn-0.22.zip`（44MB，Vosk 0.3.75，Apache-2.0，`libvosk.so` 含 arm64-v8a/armeabi-v7a/x86/x86_64 + JNA）；首次使用时解压到 `filesDir/asr-model`；用独立 libmpv 实例 `vo=null, vid=no, ao=pcm, ao-pcm-file=<pcm>, ao-pcm-waveheader=no, audio-samplerate=16000, audio-channels=mono, audio-format=s16, untimed=yes` 导出音轨（注意 mpv 的 audio-format 合法值为 u8/s16/s32/float/double，写成 s16le 会被忽略回退 float 导致识别乱码）；Vosk `Recognizer(16000f).setWords(true)` 流式识别取词级时间戳；`buildCues` 按停顿>0.9s/句末标点/时长>4s/12字断行、中文词间不加空格、行间时间不重叠；输出 SRT+VTT 到 `filesDir/subtitles/<videoId>/`
+  - 播放页字幕：右上角字幕图标打开 `SubtitlePanel`（底部面板，深色+浅蓝）：未生成→「AI 识别字幕」按钮 + 进度条（加载模型/提取音轨/识别中带实时 partial 文本）+ 取消；已生成→显示行数、显示开关、字幕列表（当前行高亮）、删除字幕/重新识别；失败→红字原因 + 重试；`loadCurrent` 自动加载 `loadCached(videoId)` 缓存并默认显示；字幕由 Compose 叠加层渲染（贴视频画面底边、半透明底、随 `subtitleAt(positionMs)` 切换），不使用 libmpv sub-add（避免默认巨大字体压住控制栏）
 
 ## 8. M7 数据模型补充（私有曲库）
 

@@ -54,6 +54,9 @@ kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 
 mpv-android-lib = { group = "io.github.abdallahmehiz", name = "mpv-android-lib-android", version = "0.2.2" }
 
+# 离线语音识别（视频「识别字幕」）：Vosk 0.3.75（Apache-2.0），自带 arm64-v8a/armeabi-v7a/x86/x86_64 的 libvosk.so
+vosk-android = { group = "com.alphacephei", name = "vosk-android", version = "0.3.75" }
+
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }

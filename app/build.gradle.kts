@@ -92,4 +92,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
 
     implementation(libs.mpv.android.lib)
+
+    // 离线语音识别（视频语音转字幕）
+    implementation(libs.vosk.android)
 }

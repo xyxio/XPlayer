@@ -7,6 +7,10 @@ import android.util.Log
 import android.view.Surface
 import io.github.xyxio.xplayer.data.db.MediaTrack
 import io.github.xyxio.xplayer.data.scan.MediaScanner
+import io.github.xyxio.xplayer.video.asr.AsrEngine
+import io.github.xyxio.xplayer.video.asr.AsrState
+import io.github.xyxio.xplayer.video.asr.SubtitleCue
+import io.github.xyxio.xplayer.video.asr.SubtitleFiles
 import `is`.xyz.mpv.MPV
 import `is`.xyz.mpv.Utils
 import kotlinx.coroutines.CoroutineScope
@@ -29,6 +33,12 @@ data class VideoUiState(
     val speed: Double = 1.0,
     val index: Int = 0,
     val count: Int = 0,
+    /** 长按倍速中（临时倍速生效） */
+    val boosting: Boolean = false,
+    /** 已识别/缓存字幕的行（当前视频） */
+    val subtitleCues: List<SubtitleCue> = emptyList(),
+    /** 字幕是否显示 */
+    val subtitleVisible: Boolean = false,
 )
 
 /**
@@ -51,6 +61,12 @@ class VideoPlayerViewModel(private val appContext: Context) {
     val state: StateFlow<VideoUiState> = _state.asStateFlow()
 
     private var pollJob: Job? = null
+    private var asrJob: Job? = null
+    private val asr = AsrEngine(appContext)
+    private var currentTrackId: Long = -1L
+
+    private val _asrState = MutableStateFlow<AsrState>(AsrState.Idle)
+    val asrState: StateFlow<AsrState> = _asrState.asStateFlow()
 
     private fun ensureMpv(): MPV {
         mpv?.let { return it }
@@ -79,6 +95,8 @@ class VideoPlayerViewModel(private val appContext: Context) {
         if (tracks.isEmpty()) return
         queue = tracks
         index = startIndex.coerceIn(0, tracks.lastIndex)
+        asrJob?.cancel()
+        _asrState.value = AsrState.Idle
         loadCurrent()
         startPolling()
     }
@@ -88,8 +106,12 @@ class VideoPlayerViewModel(private val appContext: Context) {
         val m = ensureMpv()
         val uri = MediaScanner.videoUri(track.id)
         val path = uriToMpvPath(uri)
+        currentTrackId = track.id
+        // 切视频时清除上一部的外挂字幕与缓存显示
+        val cached = runCatching { asr.loadCached(track.id) }.getOrNull().orEmpty()
         _state.value = _state.value.copy(
             hasMedia = true, title = track.title, index = index, count = queue.size,
+            subtitleCues = cached, subtitleVisible = cached.isNotEmpty(),
         )
         if (hasSurface) {
             m.command("loadfile", path)
@@ -146,7 +168,15 @@ class VideoPlayerViewModel(private val appContext: Context) {
 
     // ---------- 控制 ----------
     fun togglePause() {
-        mpv?.command("cycle", "pause")
+        val m = mpv ?: return
+        // keep-open 播到结尾时会停在 eof 且保持 paused；此时点播放/双击应从头重播
+        val eof = runCatching { m.getPropertyBoolean("eof-reached") ?: false }.getOrDefault(false)
+        if (eof) {
+            m.command("seek", "0", "absolute+exact")
+            m.setPropertyBoolean("pause", false)
+        } else {
+            m.command("cycle", "pause")
+        }
     }
 
     fun seekBy(seconds: Double) {
@@ -162,6 +192,24 @@ class VideoPlayerViewModel(private val appContext: Context) {
     fun setSpeed(value: Double) {
         mpv?.setPropertyDouble("speed", value.coerceIn(0.1, 4.0))
         _state.value = _state.value.copy(speed = value)
+    }
+
+    // ---------- 长按倍速（仿 B 站/MX：长按临时 2.0x，松手恢复） ----------
+    /** 进入临时倍速（长按开始）；返回是否成功进入 */
+    fun beginBoost(boostSpeed: Double = 2.0): Boolean {
+        val m = mpv ?: return false
+        if (_state.value.boosting) return true
+        m.setPropertyDouble("speed", boostSpeed.coerceIn(0.1, 4.0))
+        _state.value = _state.value.copy(boosting = true)
+        return true
+    }
+
+    /** 退出临时倍速（长按结束/取消）；恢复用户设定的倍速 */
+    fun endBoost() {
+        val m = mpv ?: return
+        if (!_state.value.boosting) return
+        m.setPropertyDouble("speed", _state.value.speed.coerceIn(0.1, 4.0))
+        _state.value = _state.value.copy(boosting = false)
     }
 
     fun setVolume(value: Double) {
@@ -220,16 +268,108 @@ class VideoPlayerViewModel(private val appContext: Context) {
     fun release() {
         pollJob?.cancel()
         pollJob = null
+        asrJob?.cancel()
+        asrJob = null
         detachSurfaceQuiet()
         mpv?.close()
         mpv = null
         openFds.forEach { runCatching { ParcelFileDescriptor.adoptFd(it).close() } }
         openFds.clear()
         _state.value = VideoUiState()
+        _asrState.value = AsrState.Idle
     }
 
     private fun detachSurfaceQuiet() {
         runCatching { if (hasSurface) detachSurface() }
+    }
+
+    // ---------- AI 字幕（离线语音识别，仿 B 站「AI 字幕」） ----------
+    /** 当前视频是否已有字幕（缓存或识别结果） */
+    fun hasSubtitles(): Boolean = _state.value.subtitleCues.isNotEmpty()
+
+    /** 开关字幕显示 */
+    fun setSubtitleVisible(visible: Boolean) {
+        _state.value = _state.value.copy(subtitleVisible = visible && _state.value.subtitleCues.isNotEmpty())
+    }
+
+    // 说明：AI 字幕统一由 Compose 叠加层按 cue 时间渲染（样式可控、不遮挡控制栏），
+    // 不再用 libmpv sub-add（默认字体巨大且会压住底部按钮）。SRT/VTT 文件仍写入缓存目录供导出/复用。
+
+    /** 根据当前播放时间取字幕行（二分） */
+    fun subtitleAt(positionMs: Long): SubtitleCue? {
+        val cues = _state.value.subtitleCues
+        if (cues.isEmpty()) return null
+        var lo = 0; var hi = cues.lastIndex; var ans = -1
+        while (lo <= hi) {
+            val mid = (lo + hi) / 2
+            if (cues[mid].startMs <= positionMs) { ans = mid; lo = mid + 1 } else hi = mid - 1
+        }
+        if (ans < 0) return null
+        val c = cues[ans]
+        return if (positionMs <= c.endMs + 300) c else null
+    }
+
+    /**
+     * 开始「识别字幕」：解压模型 → libmpv 导出 PCM → Vosk 识别 → 生成 SRT/VTT 并挂载。
+     * 识别在后台 IO 线程执行，不阻塞播放；识别过程中仍可正常播放/手势操作。
+     */
+    fun generateSubtitles() {
+        if (asrJob?.isActive == true) return
+        val track = queue.getOrNull(index) ?: return
+        val videoId = track.id
+        asrJob = CoroutineScope(Dispatchers.IO).launch {
+            try {
+                _asrState.value = AsrState.LoadingModel
+                asr.ensureModel()
+                _asrState.value = AsrState.ExtractingAudio(0f)
+                // 重新解析一次路径（可能在队列切换后）
+                val uri = MediaScanner.videoUri(videoId)
+                val path = uriToMpvPath(uri)
+                val cacheDir = asr.cacheDirFor(videoId)
+                cacheDir.mkdirs()
+                val pcm = java.io.File(appContext.cacheDir, "asr-$videoId.pcm")
+                asr.extractPcm(path, pcm) { p ->
+                    _asrState.value = AsrState.ExtractingAudio(p)
+                }
+                _asrState.value = AsrState.Recognizing(0f)
+                val files: SubtitleFiles = asr.recognizeToSubtitles(
+                    pcmFile = pcm,
+                    outDir = cacheDir,
+                    baseName = track.title,
+                    onProgress = { p -> _asrState.value = AsrState.Recognizing(p, (_asrState.value as? AsrState.Recognizing)?.partial ?: "") },
+                    onPartial = { pt -> _asrState.value = AsrState.Recognizing((_asrState.value as? AsrState.Recognizing)?.progress ?: 0f, pt) },
+                    isCancelled = { !isActive },
+                )
+                runCatching { pcm.delete() }
+                if (!isActive) return@launch
+                if (files.cues.isEmpty()) {
+                    _asrState.value = AsrState.Failed("没有识别到语音内容（视频可能无人声或音轨过小）")
+                } else {
+                    _state.value = _state.value.copy(subtitleCues = files.cues, subtitleVisible = true)
+                    _asrState.value = AsrState.Done(files.cues.size, files)
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "asr failed", e)
+                _asrState.value = AsrState.Failed(e.message ?: e.javaClass.simpleName)
+            }
+        }
+    }
+
+    fun cancelAsr() {
+        asrJob?.cancel()
+        asrJob = null
+        _asrState.value = AsrState.Idle
+    }
+
+    fun clearAsrState() {
+        _asrState.value = AsrState.Idle
+    }
+
+    /** 删除当前视频的已生成字幕（含缓存文件） */
+    fun deleteSubtitles() {
+        asr.cacheDirFor(currentTrackId).deleteRecursively()
+        _state.value = _state.value.copy(subtitleCues = emptyList(), subtitleVisible = false)
+        _asrState.value = AsrState.Idle
     }
 
     companion object { private const val TAG = "VideoPlayerVM" }
