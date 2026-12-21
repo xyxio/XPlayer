@@ -83,6 +83,28 @@ class MediaRepository private constructor(private val context: Context) {
         scope.launch { runCatching { importer.backfillCovers() } }
     }
 
+    /**
+     * 重扫后按文件路径迁移引用：MediaStore 的 _ID 在文件被删除后重新加入时会变化，
+     * 这里把旧 id 的播放单关联和字幕缓存目录迁到新 id，避免「播放单变空 / 字幕丢失」。
+     */
+    private suspend fun remapAfterRescan(oldIdPaths: List<io.github.xyxio.xplayer.data.db.ScannedIdPath>, newTracks: List<MediaTrack>) {
+        val newIdByPath = newTracks.mapNotNull { t -> t.filePath?.let { it to t.id } }.toMap()
+        val newIds = newTracks.map { it.id }.toSet()
+        for (old in oldIdPaths) {
+            if (old.id in newIds) continue
+            val newId = newIdByPath[old.filePath] ?: continue
+            if (newId == old.id) continue
+            runCatching { playlistDao.remapTrackId(old.id, newId) }
+            // 字幕缓存目录 filesDir/subtitles/<id> 同步改名
+            runCatching {
+                val dir = java.io.File(context.filesDir, "subtitles")
+                val oldDir = java.io.File(dir, old.id.toString())
+                val newDir = java.io.File(dir, newId.toString())
+                if (oldDir.isDirectory && !newDir.exists()) oldDir.renameTo(newDir)
+            }
+        }
+    }
+
     // ---------- 歌单 ----------
     fun observePlaylists(type: Int = PlaylistType.SONG): Flow<List<PlaylistWithCount>> =
         playlistDao.observeWithCount(type)
@@ -121,7 +143,9 @@ class MediaRepository private constructor(private val context: Context) {
             try {
                 // 音乐改为私有上传曲库，扫描只负责视频
                 val tracks = scanner.scanVideoOnly()
+                val oldIdPaths = dao.scannedIdPaths()
                 dao.sync(tracks)
+                remapAfterRescan(oldIdPaths, tracks)
                 playlistDao.pruneMissing()
                 _scanState.value = ScanState.Done(tracks.size)
             } catch (e: Exception) {

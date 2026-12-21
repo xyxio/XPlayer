@@ -81,4 +81,8 @@ interface PlaylistDao {
     /** 清理已不存在的曲目关联（扫描同步后调用） */
     @Query("DELETE FROM playlist_song WHERE trackId NOT IN (SELECT id FROM media_track)")
     suspend fun pruneMissing()
+
+    /** 视频被删除后重新入库（MediaStore 给了新 id）：把播放单里对旧 id 的引用迁到新 id */
+    @Query("UPDATE OR REPLACE playlist_song SET trackId = :newId WHERE trackId = :oldId")
+    suspend fun remapTrackId(oldId: Long, newId: Long)
 }

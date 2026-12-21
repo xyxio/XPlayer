@@ -114,6 +114,10 @@ interface MediaTrackDao {
     @Query("SELECT id FROM media_track")
     suspend fun allIds(): List<Long>
 
+    /** 旧扫描记录（仅用于重扫时按路径迁移播放单/字幕引用） */
+    @Query("SELECT id, filePath FROM media_track WHERE uploaded = 0 AND filePath IS NOT NULL")
+    suspend fun scannedIdPaths(): List<ScannedIdPath>
+
     @Transaction
     suspend fun sync(tracks: List<MediaTrack>) {
         upsertAll(tracks)
@@ -121,6 +125,8 @@ interface MediaTrackDao {
         if (keep.isNotEmpty()) deleteMissing(keep) else deleteAllScanned()
     }
 }
+
+data class ScannedIdPath(val id: Long, val filePath: String)
 
 data class AlbumRow(val name: String, val count: Int, val year: Int, val albumArtist: String?)
 data class ArtistRow(val name: String, val count: Int)
