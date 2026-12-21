@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.XPlayer" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- 启动窗口也用深色背景，避免白屏闪烁 -->
+    <style name="Theme.XPlayer" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/xplayer_background</item>
+        <item name="android:statusBarColor">@color/xplayer_background</item>
+        <item name="android:navigationBarColor">@color/xplayer_background</item>
+    </style>
 </resources>

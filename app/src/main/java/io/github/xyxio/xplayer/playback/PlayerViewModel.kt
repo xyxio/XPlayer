@@ -2,10 +2,15 @@ package io.github.xyxio.xplayer.playback
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.widget.Toast
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -25,7 +30,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 data class PlaybackUi(
@@ -41,6 +49,17 @@ data class PlaybackUi(
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
 )
 
+/** 定时播放（睡眠定时）状态：到点自动暂停/结束播放 */
+data class TimerUi(
+    val running: Boolean = false,
+    /** 剩余毫秒 */
+    val remainingMs: Long = 0L,
+    /** 设定的总时长（毫秒） */
+    val totalMs: Long = 0L,
+    /** 到点后是否退出应用（仿 APlayer「定时结束后退出」） */
+    val exitAfterFinish: Boolean = false,
+)
+
 class PlayerViewModel(private val context: Context, private val repo: MediaRepository) : ViewModel() {
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
@@ -51,6 +70,92 @@ class PlayerViewModel(private val context: Context, private val repo: MediaRepos
     var queueIds: List<Long> = emptyList()
         private set
 
+    private val prefs = context.getSharedPreferences("xplayer_playback", Context.MODE_PRIVATE)
+
+    // ---------- 倍速播放（仿 APlayer：0.5x–2.0x，可输入自定义，持久化） ----------
+    private val _speed = MutableStateFlow(prefs.getFloat(KEY_SPEED, 1.0f).coerceIn(MIN_SPEED, MAX_SPEED))
+    val speed: StateFlow<Float> = _speed.asStateFlow()
+
+    /** 设置倍速（0.5–2.0），立即生效并持久化；音调保持原样（pitch=1.0） */
+    fun setSpeed(value: Float) {
+        val v = value.coerceIn(MIN_SPEED, MAX_SPEED)
+        _speed.value = v
+        prefs.edit().putFloat(KEY_SPEED, v).apply()
+        applySpeed(v)
+    }
+
+    private fun applySpeed(v: Float = _speed.value) {
+        withController { c ->
+            runCatching { c.setPlaybackParameters(PlaybackParameters(v, 1.0f)) }
+        }
+    }
+
+    // ---------- 定时播放（仿 APlayer 睡眠定时：倒计时到点结束播放） ----------
+    private val _timer = MutableStateFlow(TimerUi(exitAfterFinish = prefs.getBoolean(KEY_TIMER_EXIT, false)))
+    val timer: StateFlow<TimerUi> = _timer.asStateFlow()
+    private var timerJob: Job? = null
+    private var timerEndAt = 0L
+
+    /** 开始定时播放：minutes 分钟后自动暂停/结束播放 */
+    fun startTimer(minutes: Int) {
+        if (minutes <= 0) return
+        timerJob?.cancel()
+        val totalMs = minutes * 60_000L
+        timerEndAt = SystemClock.elapsedRealtime() + totalMs
+        _timer.value = TimerUi(
+            running = true, remainingMs = totalMs, totalMs = totalMs,
+            exitAfterFinish = _timer.value.exitAfterFinish,
+        )
+        toast("定时播放已开启：$minutes 分钟后结束")
+        timerJob = viewModelScope.launch {
+            while (true) {
+                val remain = timerEndAt - SystemClock.elapsedRealtime()
+                if (remain <= 0L) {
+                    onTimerFinished()
+                    break
+                }
+                _timer.value = _timer.value.copy(running = true, remainingMs = remain, totalMs = totalMs)
+                delay(250)
+            }
+        }
+    }
+
+    /** 取消定时播放 */
+    fun cancelTimer() {
+        timerJob?.cancel()
+        timerJob = null
+        timerEndAt = 0L
+        _timer.value = _timer.value.copy(running = false, remainingMs = 0L, totalMs = 0L)
+        toast("已取消定时播放")
+    }
+
+    /** 是否「到点后退出应用」 */
+    fun setTimerExitAfterFinish(on: Boolean) {
+        prefs.edit().putBoolean(KEY_TIMER_EXIT, on).apply()
+        _timer.value = _timer.value.copy(exitAfterFinish = on)
+    }
+
+    private fun onTimerFinished() {
+        val exit = _timer.value.exitAfterFinish
+        timerEndAt = 0L
+        _timer.value = _timer.value.copy(running = false, remainingMs = 0L, totalMs = 0L)
+        // 到点结束播放：暂停播放器（保留当前进度）
+        withController { runCatching { it.pause() } }
+        if (exit) {
+            toast("定时播放结束，即将退出应用")
+            // 给提示一点时间后结束进程（Service 同进程，一并停止）
+            Handler(Looper.getMainLooper()).postDelayed({
+                android.os.Process.killProcess(android.os.Process.myPid())
+            }, 900)
+        } else {
+            toast("定时播放结束，已暂停播放")
+        }
+    }
+
+    private fun toast(msg: String) {
+        runCatching { Toast.makeText(context.applicationContext, msg, Toast.LENGTH_SHORT).show() }
+    }
+
     private val token = SessionToken(
         context,
         ComponentName(context, XPlayerService::class.java),
@@ -60,6 +165,8 @@ class PlayerViewModel(private val context: Context, private val repo: MediaRepos
         controllerFuture = MediaController.Builder(context, token).buildAsync()
         controllerFuture?.addListener({
             controller = try { controllerFuture?.get() } catch (_: Exception) { null }
+            // 控制器就绪后应用已保存的倍速
+            applySpeed()
         }, androidx.core.content.ContextCompat.getMainExecutor(context))
     }
 
@@ -136,6 +243,8 @@ class PlayerViewModel(private val context: Context, private val repo: MediaRepos
             c.setMediaItems(items, startIndex.coerceIn(0, items.lastIndex), 0L)
             c.prepare()
             c.play()
+            // 起播/切歌时重新应用倍速（Media3 在部分场景会重置播放参数）
+            runCatching { c.setPlaybackParameters(PlaybackParameters(_speed.value, 1.0f)) }
         }
         viewModelScope.launch { repo.bumpPlay(tracks[startIndex.coerceIn(0, tracks.lastIndex)].id) }
     }
@@ -201,8 +310,20 @@ class PlayerViewModel(private val context: Context, private val repo: MediaRepos
     fun stop() = withController { it.stop() }
 
     override fun onCleared() {
+        timerJob?.cancel()
         controller?.release()
         controllerFuture?.cancel(true)
         super.onCleared()
+    }
+
+    companion object {
+        const val MIN_SPEED = 0.5f
+        const val MAX_SPEED = 2.0f
+        /** APlayer 同款预设档位 */
+        val SPEED_PRESETS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+        /** 定时播放预设分钟数 */
+        val TIMER_PRESETS = listOf(10, 15, 30, 45, 60, 90)
+        private const val KEY_SPEED = "speed"
+        private const val KEY_TIMER_EXIT = "timer_exit_after_finish"
     }
 }

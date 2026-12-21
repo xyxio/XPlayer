@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1~M11 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序 均装机验证）· 最后更新 2026-12-21
+> 状态：M1~M12 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题 均装机验证）· 最后更新 2026-12-21
 
 ## 1. 目标与边界
 
@@ -93,6 +93,10 @@ LyricEntry (trackId, source, format, data)    ← 缓存歌词
   - 列表行间分隔线 `RowSeparator`：歌曲「全部歌曲」、歌单详情、视频播放单详情、最近播放页统一使用（0.5dp，左右 16dp 缩进，`outlineVariant` 50% 透明）
   - 扫描后 `playlistDao.pruneMissing()` 清理已不存在的曲目关联
 - **M11 音乐导航顺序**：`AUDIO_TABS = ["歌单", "全部歌曲"]`，歌单在左（索引 0，默认选中）、全部歌曲在右（索引 1）；歌单详情判断 `tab == 0`、新建歌单 FAB 对应索引 0、导入歌曲 FAB 对应索引 1，内容分支同步交换；视频页不受影响
+- **M12 倍速播放 + 定时播放 + 深色浅蓝主题**（仿 APlayer `SpeedDialog` / `TimerDialog` / `SleepTimer`）：
+  - 倍速：`PlayerViewModel.speed`（StateFlow）+ `setSpeed(v)`（0.5–2.0，`PlaybackParameters(v, 1.0f)` 保持音调），SharedPreferences `xplayer_playback` 持久化；起播/切歌/控制器就绪时重新应用。播放页底部「倍速 1.5x」AssistChip 打开 `SpeedDialog`：预设 `0.5/0.75/1.0/1.25/1.5/2.0` + 自定义输入（越界红字提示）+「恢复 1.0x」；非 1.0x 时徽标高亮
+  - 定时播放：`PlayerViewModel.timer`（TimerUi: running/remainingMs/totalMs/exitAfterFinish）+ `startTimer(minutes)` / `cancelTimer()` / `setTimerExitAfterFinish()`；用 `SystemClock.elapsedRealtime()` 计算剩余、250ms 刷新倒计时；到点 `onTimerFinished()` 调 `controller.pause()`（保留进度），若「到点后退出应用」开启则 Toast 后结束进程（仿 APlayer ExitReceiver）。`TimerDialog`：预设 10/15/30/45/60/90 分钟 + 自定义 1–600 分钟 + 到点退出开关 + 进行中显示剩余/取消定时；进行中顶栏与底部按钮显示 `mm:ss` 倒计时
+  - 主题：`Theme.kt` 改为固定 `darkColorScheme`（`primary = #7CC4FF` 浅蓝、`background/surface = #0E131A` 深蓝黑、`surfaceVariant = #1B2532`、`onSurfaceVariant = #9FB3C8`、`outlineVariant = #2B3A4C`），移除 `dynamicDarkColorScheme/dynamicLightColorScheme` 与 `isSystemInDarkTheme` 分支，避免随壁纸变暗绿；`themes.xml` 启动窗口改深色 + `colors.xml` 定义 `xplayer_background`
 
 ## 8. M7 数据模型补充（私有曲库）
 
