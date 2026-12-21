@@ -30,6 +30,7 @@ data class VideoUiState(
     val positionMs: Long = 0,
     val durationMs: Long = 0,
     val volume: Double = 100.0,
+    /** 常规固定倍速（用户设定的常驻倍速，0.5–4.0，持久化；长按临时倍速松手后恢复到此值） */
     val speed: Double = 1.0,
     val index: Int = 0,
     val count: Int = 0,
@@ -63,7 +64,12 @@ class VideoPlayerViewModel(private val appContext: Context) {
 
     private val prefs = appContext.getSharedPreferences("xplayer_video", Context.MODE_PRIVATE)
 
-    private val _state = MutableStateFlow(VideoUiState(nightMode = prefs.getBoolean(KEY_NIGHT_MODE, false)))
+    private val _state = MutableStateFlow(
+        VideoUiState(
+            nightMode = prefs.getBoolean(KEY_NIGHT_MODE, false),
+            speed = snapBoostSpeed(prefs.getFloat(KEY_SPEED, 1.0f).toDouble()),
+        )
+    )
     val state: StateFlow<VideoUiState> = _state.asStateFlow()
 
     private var pollJob: Job? = null
@@ -93,6 +99,8 @@ class VideoPlayerViewModel(private val appContext: Context) {
         m.setOptionString("demuxer-max-back-bytes", "32M")
         // 无 Surface 时不建窗口
         m.setOptionString("force-window", "no")
+        // 应用已保存的常规固定倍速（新 mpv 实例默认 1.0x）
+        m.setPropertyDouble("speed", _state.value.speed.coerceIn(0.5, 4.0))
         mpv = m
         return m
     }
@@ -122,6 +130,8 @@ class VideoPlayerViewModel(private val appContext: Context) {
         if (hasSurface) {
             m.command("loadfile", path)
             m.setPropertyBoolean("pause", false)
+            // 切视频/起播时重新应用常规固定倍速（loadfile 后 mpv 可能回到 1.0x）
+            m.setPropertyDouble("speed", _state.value.speed.coerceIn(0.5, 4.0))
         } else {
             pendingPath = path
         }
@@ -154,6 +164,7 @@ class VideoPlayerViewModel(private val appContext: Context) {
         pendingPath?.let {
             m.command("loadfile", it)
             m.setPropertyBoolean("pause", false)
+            m.setPropertyDouble("speed", _state.value.speed.coerceIn(0.5, 4.0))
             pendingPath = null
         }
     }
@@ -195,14 +206,25 @@ class VideoPlayerViewModel(private val appContext: Context) {
         mpv?.command("seek", (dur * fraction / 1000.0).toString(), "absolute+exact")
     }
 
+    /**
+     * 设置「常规固定倍速」（常驻倍速）：吸附到 0.5x 档位（0.5–4.0），立即生效并持久化。
+     * 若当前正处于长按临时倍速中，只更新常驻值，待松手后恢复到此值。
+     */
     fun setSpeed(value: Double) {
-        mpv?.setPropertyDouble("speed", value.coerceIn(0.1, 4.0))
-        _state.value = _state.value.copy(speed = value)
+        val v = snapBoostSpeed(value)
+        prefs.edit().putFloat(KEY_SPEED, v.toFloat()).apply()
+        _state.value = _state.value.copy(speed = v)
+        if (!_state.value.boosting) {
+            mpv?.setPropertyDouble("speed", v)
+        }
     }
+
+    /** 常规固定倍速档位（与长按倍速条一致：0.5x 一档共 8 档） */
+    val fixedSpeedStops: List<Double> get() = FIXED_SPEED_STOPS
 
     // ---------- 长按倍速（仿 B 站/MX：长按临时 2.0x，松手恢复） ----------
     /** 把任意倍速吸附到最近的 0.5x 档位（0.5 / 1.0 / 1.5 / … / 4.0） */
-    fun snapBoostSpeed(value: Double): Double =
+    private fun snapBoostSpeed(value: Double): Double =
         (kotlin.math.round(value * 2.0) / 2.0).coerceIn(0.5, 4.0)
 
     /** 进入临时倍速（长按开始）；返回是否成功进入。倍速吸附到 0.5x 档位 */
@@ -304,7 +326,10 @@ class VideoPlayerViewModel(private val appContext: Context) {
         mpv = null
         openFds.forEach { runCatching { ParcelFileDescriptor.adoptFd(it).close() } }
         openFds.clear()
-        _state.value = VideoUiState(nightMode = prefs.getBoolean(KEY_NIGHT_MODE, false))
+        _state.value = VideoUiState(
+            nightMode = prefs.getBoolean(KEY_NIGHT_MODE, false),
+            speed = snapBoostSpeed(prefs.getFloat(KEY_SPEED, 1.0f).toDouble()),
+        )
         _asrState.value = AsrState.Idle
     }
 
@@ -404,5 +429,8 @@ class VideoPlayerViewModel(private val appContext: Context) {
     companion object {
         private const val TAG = "VideoPlayerVM"
         private const val KEY_NIGHT_MODE = "night_mode"
+        private const val KEY_SPEED = "fixed_speed"
+        /** 常规固定倍速档位：每 0.5x 一档，共 8 档 */
+        val FIXED_SPEED_STOPS: List<Double> = listOf(0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0)
     }
 }

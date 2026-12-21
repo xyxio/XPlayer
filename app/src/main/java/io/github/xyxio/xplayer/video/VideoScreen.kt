@@ -97,6 +97,7 @@ fun VideoScreen(viewModel: VideoPlayerViewModel, onBack: () -> Unit) {
     var controlsVisible by remember { mutableStateOf(true) }
     var overlayText by remember { mutableStateOf<String?>(null) }
     var showSubtitlePanel by remember { mutableStateOf(false) }
+    var showSpeedPanel by remember { mutableStateOf(false) }
     val context = LocalContext.current
     // 手势累计量：pointerInput 闭包内局部可变状态
     val gesture = remember { GestureState() }
@@ -287,6 +288,23 @@ fun VideoScreen(viewModel: VideoPlayerViewModel, onBack: () -> Unit) {
                 ) {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White) }
                     Text(state.title, color = Color.White, maxLines = 1, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    // 常规固定倍速入口：显示当前倍速（如「1.0x」），点击打开档位面板
+                    if (state.hasMedia) {
+                        Surface(
+                            onClick = { showSpeedPanel = !showSpeedPanel },
+                            shape = RoundedCornerShape(50),
+                            color = if (state.speed != 1.0) Color(0xFF7CC4FF) else Color(0x33FFFFFF),
+                            contentColor = if (state.speed != 1.0) Color(0xFF04263D) else Color.White,
+                            modifier = Modifier.padding(end = 4.dp),
+                        ) {
+                            Text(
+                                formatFixedSpeed(state.speed.toFloat()),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
                     // 夜间模式开关
                     IconButton(onClick = { viewModel.toggleNightMode() }) {
                         Icon(
@@ -345,6 +363,91 @@ fun VideoScreen(viewModel: VideoPlayerViewModel, onBack: () -> Unit) {
                 onCloseAll = { showSubtitlePanel = false; controlsVisible = true },
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
+        }
+
+        // ---------- 常规固定倍速面板 ----------
+        if (showSpeedPanel) {
+            FixedSpeedPanel(
+                current = state.speed.toFloat(),
+                onPick = { viewModel.setSpeed(it.toDouble()) },
+                onDismiss = { showSpeedPanel = false },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+    }
+}
+
+/** 固定倍速显示：1.0 -> "1.0x" */
+private fun formatFixedSpeed(v: Float): String = String.format(Locale.US, "%.1fx", v)
+
+/**
+ * 常规固定倍速面板：每 0.5x 一档共 8 档（0.5x–4.0x），选择后常驻生效并持久化；
+ * 与长按临时倍速互不冲突：长按松手后恢复到此固定倍速。
+ */
+@Composable
+private fun FixedSpeedPanel(
+    current: Float,
+    onPick: (Float) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = Color(0xF216202B),
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        tonalElevation = 3.dp,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Forward10, contentDescription = null, tint = Color(0xFF7CC4FF), modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("固定倍速", color = Color(0xFFE4EDF6), style = MaterialTheme.typography.titleMedium)
+                    Text("选中后一直按此倍速播放，重启应用仍保留", color = Color(0xFF9FB3C8), style = MaterialTheme.typography.bodySmall)
+                }
+                IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "关闭", tint = Color(0xFF9FB3C8)) }
+            }
+            Spacer(Modifier.height(12.dp))
+            // 8 档：4 列 x 2 行
+            val stops = VideoPlayerViewModel.FIXED_SPEED_STOPS
+            stops.chunked(4).forEach { row ->
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    row.forEach { v ->
+                        val active = abs(v - current) < 0.01f
+                        Surface(
+                            onClick = { onPick(v.toFloat()) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (active) Color(0xFF7CC4FF) else Color(0xFF223040),
+                            contentColor = if (active) Color(0xFF04263D) else Color(0xFFE4EDF6),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Box(Modifier.padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                                Text(
+                                    formatFixedSpeed(v.toFloat()),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    if (abs(current - 1.0f) < 0.01f) "当前：原速 1.0x"
+                    else "当前：${formatFixedSpeed(current)}（长按画面可临时加速，松手恢复此倍速）",
+                    color = Color(0xFF9FB3C8),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f),
+                )
+                if (abs(current - 1.0f) >= 0.01f) {
+                    TextButton(onClick = { onPick(1.0f) }) { Text("恢复原速", color = Color(0xFF7CC4FF)) }
+                }
+            }
         }
     }
 }
