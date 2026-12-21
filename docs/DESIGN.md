@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1~M10 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放 均装机验证）· 最后更新 2026-12-21
+> 状态：M1~M11 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序 均装机验证）· 最后更新 2026-12-21
 
 ## 1. 目标与边界
 
@@ -92,6 +92,7 @@ LyricEntry (trackId, source, format, data)    ← 缓存歌词
   - 右下角仿 MX Player 的**最近播放**直达按钮（`History` 图标，位于新建播放单 FAB 上方）：点击进入最近播放页，按 `lastPlayedAt DESC` 显示最近播放过的视频（最多 50 个），点击即可直接播放；播放视频时 `MainActivity` 调用 `libraryVm.markVideoPlayed(id)` 写入 `bumpPlayCount`
   - 列表行间分隔线 `RowSeparator`：歌曲「全部歌曲」、歌单详情、视频播放单详情、最近播放页统一使用（0.5dp，左右 16dp 缩进，`outlineVariant` 50% 透明）
   - 扫描后 `playlistDao.pruneMissing()` 清理已不存在的曲目关联
+- **M11 音乐导航顺序**：`AUDIO_TABS = ["歌单", "全部歌曲"]`，歌单在左（索引 0，默认选中）、全部歌曲在右（索引 1）；歌单详情判断 `tab == 0`、新建歌单 FAB 对应索引 0、导入歌曲 FAB 对应索引 1，内容分支同步交换；视频页不受影响
 
 ## 8. M7 数据模型补充（私有曲库）
 

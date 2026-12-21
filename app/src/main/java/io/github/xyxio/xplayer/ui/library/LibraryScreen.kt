@@ -86,7 +86,8 @@ import io.github.xyxio.xplayer.ui.formatLabel
 import coil3.compose.AsyncImage
 import java.io.File
 
-private val AUDIO_TABS = listOf("全部歌曲", "歌单")
+/** 音乐页两个导航：歌单在左，全部歌曲在右 */
+private val AUDIO_TABS = listOf("歌单", "全部歌曲")
 
 @Composable
 fun LibraryScreen(
@@ -145,7 +146,7 @@ fun LibraryScreen(
     }
 
     val isAudio = kind == MediaKind.AUDIO
-    val inPlaylistDetail = isAudio && tab == 1 && selectedPlaylist != null
+    val inPlaylistDetail = isAudio && tab == 0 && selectedPlaylist != null
     val inVideoDetail = !isAudio && selectedVideoPlaylist != null
     val inRecentVideos = !isAudio && showRecentVideos
     val inVideoRoot = !isAudio && !inVideoDetail && !inRecentVideos
@@ -154,12 +155,12 @@ fun LibraryScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
             when {
-                isAudio && tab == 0 -> ExtendedFloatingActionButton(
+                isAudio && tab == 1 -> ExtendedFloatingActionButton(
                     onClick = { importPicker.launch(arrayOf("*/*")) },
                     icon = { Icon(Icons.Default.Add, contentDescription = null) },
                     text = { Text("导入歌曲") },
                 )
-                isAudio && tab == 1 && selectedPlaylist == null -> ExtendedFloatingActionButton(
+                isAudio && tab == 0 && selectedPlaylist == null -> ExtendedFloatingActionButton(
                     onClick = { showCreatePlaylist = true },
                     icon = { Icon(Icons.Default.Add, contentDescription = null) },
                     text = { Text("新建歌单") },
@@ -231,14 +232,7 @@ fun LibraryScreen(
                     }
                 }
                 when (tab) {
-                    0 -> AllSongsTab(
-                        tracks = uploaded,
-                        display = display,
-                        onPlay = onPlay,
-                        onAddToPlaylist = { addToPlaylistFor = it },
-                        onDelete = { deleteSongTarget = it },
-                    )
-                    1 -> {
+                    0 -> {
                         val pid = selectedPlaylist
                         if (pid == null) {
                             PlaylistListTab(
@@ -258,6 +252,13 @@ fun LibraryScreen(
                             )
                         }
                     }
+                    1 -> AllSongsTab(
+                        tracks = uploaded,
+                        display = display,
+                        onPlay = onPlay,
+                        onAddToPlaylist = { addToPlaylistFor = it },
+                        onDelete = { deleteSongTarget = it },
+                    )
                 }
             } else {
                 // 视频页：无导航栏，只有「视频播放单」；右下角为最近播放 + 新建播放单
