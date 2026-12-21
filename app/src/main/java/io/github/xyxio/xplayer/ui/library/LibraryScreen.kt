@@ -75,6 +75,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.xyxio.xplayer.data.db.MediaTrack
@@ -482,6 +483,7 @@ private fun AllSongsTab(
             TrackRow(
                 track = track,
                 display = display,
+                index = i + 1,
                 onClick = { onPlay(tracks, tracks.indexOf(track)) },
                 trailing = {
                     TrackMenu(
@@ -515,6 +517,8 @@ private fun TrackRow(
     track: MediaTrack,
     display: SongDisplaySettings = SongDisplaySettings.DEFAULTS,
     isAudioRow: Boolean = true,
+    /** 列表序号（从 1 开始）；null = 不显示序号 */
+    index: Int? = null,
     onClick: () -> Unit,
     trailing: @Composable () -> Unit = {},
 ) {
@@ -525,6 +529,16 @@ private fun TrackRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
     ) {
+        if (index != null) {
+            Text(
+                "$index",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.End,
+                modifier = Modifier.width(32.dp),
+            )
+            Spacer(Modifier.width(12.dp))
+        }
         if (showCover) {
             CoverThumb(track)
             Spacer(Modifier.width(16.dp))
@@ -711,6 +725,7 @@ private fun PlaylistDetailTab(
                     TrackRow(
                         track = track,
                         display = display,
+                        index = i + 1,
                         onClick = { onPlay(songs, songs.indexOf(track)) },
                         trailing = {
                             IconButton(onClick = { onRemove(track) }) {
