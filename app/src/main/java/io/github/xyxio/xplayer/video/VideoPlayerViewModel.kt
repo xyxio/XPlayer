@@ -201,20 +201,26 @@ class VideoPlayerViewModel(private val appContext: Context) {
     }
 
     // ---------- 长按倍速（仿 B 站/MX：长按临时 2.0x，松手恢复） ----------
-    /** 进入临时倍速（长按开始）；返回是否成功进入 */
+    /** 把任意倍速吸附到最近的 0.5x 档位（0.5 / 1.0 / 1.5 / … / 4.0） */
+    fun snapBoostSpeed(value: Double): Double =
+        (kotlin.math.round(value * 2.0) / 2.0).coerceIn(0.5, 4.0)
+
+    /** 进入临时倍速（长按开始）；返回是否成功进入。倍速吸附到 0.5x 档位 */
     fun beginBoost(boostSpeed: Double = 2.0): Boolean {
         val m = mpv ?: return false
         if (_state.value.boosting) return true
-        m.setPropertyDouble("speed", boostSpeed.coerceIn(0.1, 4.0))
-        _state.value = _state.value.copy(boosting = true, boostSpeed = boostSpeed)
+        val v = snapBoostSpeed(boostSpeed)
+        m.setPropertyDouble("speed", v)
+        _state.value = _state.value.copy(boosting = true, boostSpeed = v)
         return true
     }
 
-    /** 长按倍速条拖动时实时更新临时倍速（0.25–4.0，不影响用户设定的常驻倍速） */
+    /** 长按倍速条拖动/点击时更新临时倍速：按 0.5x 分段吸附（0.5–4.0，不影响用户设定的常驻倍速） */
     fun setBoostSpeed(value: Double) {
         val m = mpv ?: return
         if (!_state.value.boosting) return
-        val v = value.coerceIn(0.25, 4.0)
+        val v = snapBoostSpeed(value)
+        if (v == _state.value.boostSpeed) return
         m.setPropertyDouble("speed", v)
         _state.value = _state.value.copy(boostSpeed = v)
     }

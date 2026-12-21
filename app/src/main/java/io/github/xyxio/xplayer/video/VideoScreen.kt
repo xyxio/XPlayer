@@ -137,12 +137,12 @@ fun VideoScreen(viewModel: VideoPlayerViewModel, onBack: () -> Unit) {
                         overlayText = if (viewModel.state.value.isPlaying) "暂停" else "播放"
                     },
                     onLongPress = { offset ->
-                        // 长按进入倍速条：默认 2.0x，之后左右滑动按屏幕横向位置映射 0.25x–4.0x
+                        // 长按进入倍速条：默认 2.0x，之后左右滑动按倍速条位置吸附到最近的 0.5x 档位
                         viewModel.beginBoost(2.0)
                     },
                 )
             }
-            // ② 松手/取消时结束长按倍速；长按后继续左右滑动 → 拖动倍速条（按倍速条轨道位置映射 0.25x–4.0x）
+            // ② 松手/取消时结束长按倍速；长按后继续左右滑动 → 拖动倍速条（吸附到最近 0.5x 档位，0.5x–4.0x）
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     var lastAppliedX = -1f
@@ -158,7 +158,7 @@ fun VideoScreen(viewModel: VideoPlayerViewModel, onBack: () -> Unit) {
                             val x = pressed.first().position.x
                             if (abs(x - lastAppliedX) > 2f) {
                                 val ratio = barGeo.ratioFor(x)
-                                val speed = 0.25f + ratio * 3.75f
+                                val speed = 0.5f + ratio * 3.5f
                                 viewModel.setBoostSpeed(speed.toDouble())
                                 lastAppliedX = x
                             }
@@ -269,7 +269,7 @@ fun VideoScreen(viewModel: VideoPlayerViewModel, onBack: () -> Unit) {
             )
         }
 
-        // 长按倍速条（仿 B 站/截图样式：半透明深灰圆角条，0.25x–4.0x 刻度，当前值浅蓝高亮，下方显示「2.0x Speed Playing」）
+        // 长按倍速条（半透明深灰圆角条，0.5x 一档共 8 档：0.5x–4.0x，当前档位浅蓝高亮，下方显示「2.0x Speed Playing」）
         if (state.boosting) {
             BoostSpeedBar(
                 speed = state.boostSpeed.toFloat(),
@@ -488,25 +488,27 @@ private fun SubtitlePanel(
     }
 }
 
-// ============ 长按倍速条（仿截图样式） ============
-private val BOOST_MIN = 0.25f
-private val BOOST_MAX = 4.0f
-private val BOOST_STEPS = listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.25f, 2.5f, 3.0f, 3.5f, 4.0f)
+// ============ 长按倍速条（0.5x 分段档位） ============
+/** 分段倍速档位：每 0.5x 一档，共 8 档 */
+private val BOOST_STOPS = listOf(0.5f, 1.0f, 1.5f, 2.0f, 2.5f, 3.0f, 3.5f, 4.0f)
+private val BOOST_MIN = BOOST_STOPS.first()
+private val BOOST_MAX = BOOST_STOPS.last()
 
-private fun formatBoost(v: Float): String {
-    // 0.25 -> "0.25x"，0.5 -> "0.5x"，1.0 -> "1.0x"，2.0 -> "2.0x"，3.5 -> "3.5x"，4.0 -> "4.0x"
-    val s = if (abs(v * 100 - (v * 100).roundToInt()) < 0.5f) {
-        val i = (v * 100).roundToInt()
-        if (i % 25 == 0) {
-            // 0.25 的倍数：保留两位（0.25/0.50/0.75）或一位（0.5/1.0/1.25/1.5/2.0…）
-            if (i % 50 == 0) String.format(Locale.US, "%.1f", v)
-            else String.format(Locale.US, "%.2f", v)
-        } else String.format(Locale.US, "%.2f", v).trimEnd('0').trimEnd('.')
-    } else String.format(Locale.US, "%.2f", v)
-    return "${s}x"
+/** 倍速显示：0.5 -> "0.5x"，1.0 -> "1.0x"，2.0 -> "2.0x"，4.0 -> "4.0x" */
+private fun formatBoost(v: Float): String = String.format(Locale.US, "%.1fx", v)
+
+/** 吸附到最近的 0.5x 档位 */
+private fun snapStop(v: Float): Float {
+    var best = BOOST_STOPS.first()
+    var bestD = Float.MAX_VALUE
+    for (s in BOOST_STOPS) {
+        val d = abs(s - v)
+        if (d < bestD) { bestD = d; best = s }
+    }
+    return best
 }
 
-/** 倍速条几何（屏幕坐标）：长按后滑动时按倍速条轨道映射倍速 */
+/** 倍速条几何（屏幕坐标）：长按后滑动时按倍速条轨道位置吸附到最近档位 */
 private class BoostBarGeo {
     var left = 0f
     var top = 0f
@@ -521,10 +523,11 @@ private class BoostBarGeo {
 }
 
 /**
- * 长按倍速条（仿截图样式）：半透明深灰圆角胶囊
- * 上排：刻度文字（0.5x/1.0x/1.5x/2.5x/3.0x 在滑轨上方）+ 滑轨（已选部分浅灰，未选深灰）+ 白色刻度点 + 浅蓝滑块圆点
- * 两端：左侧 0.25x、右侧 4.0x；下排：当前倍速浅蓝高亮 + " Speed Playing"（如「2.0x Speed Playing」）
- * 手指在条上左右拖动/点击可直接改倍速（0.25x–4.0x）。
+ * 长按倍速条（0.5x 分段档位）：
+ * 半透明深灰圆角胶囊；上排 8 个刻度标签 0.5x / 1.0x / 1.5x / 2.0x / 2.5x / 3.0x / 3.5x / 4.0x，
+ * 每个档位一个圆点（当前档位为浅蓝大圆点 + 深色圆心，其余白色小圆点），已选部分滑轨更亮；
+ * 下排当前倍速浅蓝高亮 + 白色「 Speed Playing」（如「2.0x Speed Playing」）。
+ * 点击或左右拖动时**吸附到最近的 0.5x 档位**，不做无极调速。
  */
 @Composable
 private fun BoostSpeedBar(
@@ -539,28 +542,28 @@ private fun BoostSpeedBar(
     val trackColor = Color(0xFF8A8A8A)
     val barBg = Color(0xB3333333)
     var barW by remember { mutableFloatStateOf(360f) }
-    val padH = with(density) { 14.dp.toPx() }
-    val endLabelW = with(density) { 50.dp.toPx() }
-    val trackY = with(density) { 54.dp.toPx() }
-    val barH = 136.dp
-    val textStyle = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium)
+    val padH = with(density) { 16.dp.toPx() }
+    val trackInset = with(density) { 26.dp.toPx() }
+    val trackY = with(density) { 58.dp.toPx() }
+    val barH = 140.dp
+    val labelStyle = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium)
     val curStyle = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
     val restStyle = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium)
 
     fun trackBounds(w: Float): Pair<Float, Float> {
-        val tl = padH + endLabelW
-        val tr = w - padH - endLabelW
+        val tl = padH + trackInset
+        val tr = w - padH - trackInset
         return tl to (tr - tl).coerceAtLeast(1f)
     }
     fun xToSpeed(x: Float): Float {
         val (tl, tw) = trackBounds(barW)
         val ratio = ((x - tl) / tw).coerceIn(0f, 1f)
-        return BOOST_MIN + ratio * (BOOST_MAX - BOOST_MIN)
+        return snapStop(BOOST_MIN + ratio * (BOOST_MAX - BOOST_MIN))
     }
 
     Box(
         modifier = modifier
-            .widthIn(min = 320.dp)
+            .widthIn(min = 340.dp)
             .onGloballyPositioned { coords ->
                 barW = coords.size.width.toFloat()
                 val pos = coords.positionInRoot()
@@ -594,57 +597,54 @@ private fun BoostSpeedBar(
             )
             val (tl, tw) = trackBounds(w)
             val ty = trackY
-            val trackH = 6.dp.toPx()
-            // 滑轨底色（深灰）
+            val trackH = 5.dp.toPx()
+            // 滑轨底色
             drawRoundRect(
-                color = trackColor.copy(alpha = 0.85f),
+                color = trackColor.copy(alpha = 0.8f),
                 topLeft = Offset(tl, ty - trackH / 2),
                 size = Size(tw, trackH),
                 cornerRadius = CornerRadius(trackH / 2, trackH / 2),
             )
-            val ratio = ((speed - BOOST_MIN) / (BOOST_MAX - BOOST_MIN)).coerceIn(0f, 1f)
-            val thumbX = tl + tw * ratio
-            // 已选部分（亮灰）
+            // 每个档位的 x 坐标（8 档等距）
+            fun stopX(v: Float): Float {
+                val idx = BOOST_STOPS.indexOf(v).coerceAtLeast(0)
+                return tl + tw * idx / (BOOST_STOPS.size - 1)
+            }
+            val activeIdx = BOOST_STOPS.indices.minByOrNull { abs(BOOST_STOPS[it] - speed) } ?: 0
+            val activeX = stopX(BOOST_STOPS[activeIdx])
+            // 已选部分（从最左到当前档位）
             drawRoundRect(
                 color = Color(0xFFD8D8D8),
                 topLeft = Offset(tl, ty - trackH / 2),
-                size = Size((thumbX - tl).coerceAtLeast(0f), trackH),
+                size = Size((activeX - tl).coerceAtLeast(0f), trackH),
                 cornerRadius = CornerRadius(trackH / 2, trackH / 2),
             )
-            // 白色刻度点
-            for (step in BOOST_STEPS) {
-                val r = ((step - BOOST_MIN) / (BOOST_MAX - BOOST_MIN)).coerceIn(0f, 1f)
-                drawCircle(color = Color.White.copy(alpha = 0.92f), radius = 3.5.dp.toPx(), center = Offset(tl + tw * r, ty))
+            // 各档位圆点 + 上方标签
+            for ((i, v) in BOOST_STOPS.withIndex()) {
+                val x = stopX(v)
+                val active = i == activeIdx
+                if (active) {
+                    drawCircle(color = accent, radius = 10.dp.toPx(), center = Offset(x, ty))
+                    drawCircle(color = Color(0xFF0E131A), radius = 3.6.dp.toPx(), center = Offset(x, ty))
+                } else {
+                    drawCircle(color = Color.White.copy(alpha = 0.92f), radius = 4.5.dp.toPx(), center = Offset(x, ty))
+                }
+                val layout = measurer.measure(
+                    formatBoost(v),
+                    labelStyle.copy(
+                        color = if (active) accent else Color.White,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    ),
+                )
+                val lx = (x - layout.size.width / 2f).coerceIn(2.dp.toPx(), w - layout.size.width - 2.dp.toPx())
+                drawText(layout, topLeft = Offset(lx, 12.dp.toPx()))
             }
-            // 当前滑块：浅蓝大圆点 + 深色圆心
-            drawCircle(color = accent, radius = 9.dp.toPx(), center = Offset(thumbX, ty))
-            drawCircle(color = Color(0xFF0E131A), radius = 3.2.dp.toPx(), center = Offset(thumbX, ty))
-            // 上方刻度文字
-            val topLabels = listOf(0.5f, 1.0f, 1.5f, 2.5f, 3.0f)
-            for (v in topLabels) {
-                val active = abs(v - speed) < 0.13f
-                val layout = measurer.measure(formatBoost(v), textStyle.copy(color = if (active) accent else Color.White))
-                val x = (tl + tw * ((v - BOOST_MIN) / (BOOST_MAX - BOOST_MIN)) - layout.size.width / 2f)
-                    .coerceIn(4.dp.toPx(), w - layout.size.width - 4.dp.toPx())
-                drawText(layout, topLeft = Offset(x, 10.dp.toPx()))
-            }
-            // 两端 0.25x / 4.0x
-            run {
-                val active = abs(speed - 0.25f) < 0.06f
-                val layout = measurer.measure("0.25x", textStyle.copy(color = if (active) accent else Color.White))
-                drawText(layout, topLeft = Offset(6.dp.toPx(), ty - layout.size.height / 2f))
-            }
-            run {
-                val active = abs(speed - 4.0f) < 0.06f
-                val layout = measurer.measure("4.0x", textStyle.copy(color = if (active) accent else Color.White))
-                drawText(layout, topLeft = Offset(w - layout.size.width - 6.dp.toPx(), ty - layout.size.height / 2f))
-            }
-            // 下排：当前倍速（浅蓝高亮）+ " Speed Playing"
-            val curLayout = measurer.measure(formatBoost(speed), curStyle.copy(color = accent))
+            // 下排：当前档位（浅蓝高亮）+ " Speed Playing"
+            val curLayout = measurer.measure(formatBoost(BOOST_STOPS[activeIdx]), curStyle.copy(color = accent))
             val restLayout = measurer.measure(" Speed Playing", restStyle.copy(color = Color(0xFFE8E8E8)))
             val totalW = curLayout.size.width + restLayout.size.width
             val startX = (w - totalW) / 2f
-            val baseY = 92.dp.toPx()
+            val baseY = 94.dp.toPx()
             drawText(curLayout, topLeft = Offset(startX, baseY))
             drawText(restLayout, topLeft = Offset(startX + curLayout.size.width, baseY + (curLayout.size.height - restLayout.size.height) / 2f + 1.dp.toPx()))
         }

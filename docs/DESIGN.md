@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1~M14 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式 均装机验证）· 最后更新 2026-12-21
+> 状态：M1~M15 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位 均装机验证）· 最后更新 2026-12-21
 
 ## 1. 目标与边界
 
@@ -105,6 +105,7 @@ LyricEntry (trackId, source, format, data)    ← 缓存歌词
   - 倍速条 `BoostSpeedBar`（Canvas 绘制，`rememberTextMeasurer` + `drawText`）：半透明深灰圆角胶囊（`#B3333333`，18dp 圆角）；上排刻度 `0.5x/1.0x/1.5x/2.5x/3.0x` + 两端 `0.25x` / `4.0x`；滑轨（未选 `#8A8A8A`、已选 `#D8D8D8`）+ 白色刻度点（0.25/0.5/0.75/1/1.25/1.5/1.75/2/2.25/2.5/3/3.5/4.0）+ 浅蓝滑块圆点（`#7CC4FF`）；下排当前倍速浅蓝高亮 + 白色「 Speed Playing」（如「2.0x Speed Playing」）
   - 交互：长按 500ms 进入（默认 2.0x）；长按后不松手左右滑动，按倍速条轨道位置映射 0.25x–4.0x（`BoostBarGeo.ratioFor`，实时 `viewModel.setBoostSpeed`）；倍速条自身也支持点击/横向拖动直接调速；松手 `endBoost()` 恢复用户常驻倍速（`VideoUiState.boostSpeed` 独立于 `speed`，不影响音乐/视频常驻倍速设置）
   - 夜间模式：`VideoUiState.nightMode` + `VideoPlayerViewModel.toggleNightMode()/setNightMode()`，SharedPreferences `xplayer_video` 持久化；顶栏月亮图标（`Icons.Default.DarkMode`，开启时浅蓝高亮）；画面层之上、字幕/控件之下加 `Color(0x73000000)` 暗色遮罩（降低画面亮度，字幕与控件保持明亮）
+- **M15 倍速条改为分段档位**：去掉 0.25x 无极调速；`BOOST_STOPS = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0]` 共 8 档等距排列，每档一个刻度标签与圆点，当前档位浅蓝高亮 + 滑块；`VideoPlayerViewModel.snapBoostSpeed()` 把任意输入吸附到最近 0.5x 档位，`beginBoost`/`setBoostSpeed` 均走吸附，长按后滑动按轨道比例映射 0.5–4.0 再吸附；下排仍显示「当前档位 + Speed Playing」
 
 ## 8. M7 数据模型补充（私有曲库）
 
