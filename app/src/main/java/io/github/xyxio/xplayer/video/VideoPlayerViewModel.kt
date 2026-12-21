@@ -35,6 +35,10 @@ data class VideoUiState(
     val count: Int = 0,
     /** 长按倍速中（临时倍速生效） */
     val boosting: Boolean = false,
+    /** 长按倍速条当前选中的倍速（0.25–4.0） */
+    val boostSpeed: Double = 2.0,
+    /** 夜间模式：画面加暗色遮罩降低亮度 */
+    val nightMode: Boolean = false,
     /** 已识别/缓存字幕的行（当前视频） */
     val subtitleCues: List<SubtitleCue> = emptyList(),
     /** 字幕是否显示 */
@@ -57,7 +61,9 @@ class VideoPlayerViewModel(private val appContext: Context) {
     private var queue: List<MediaTrack> = emptyList()
     private var index = 0
 
-    private val _state = MutableStateFlow(VideoUiState())
+    private val prefs = appContext.getSharedPreferences("xplayer_video", Context.MODE_PRIVATE)
+
+    private val _state = MutableStateFlow(VideoUiState(nightMode = prefs.getBoolean(KEY_NIGHT_MODE, false)))
     val state: StateFlow<VideoUiState> = _state.asStateFlow()
 
     private var pollJob: Job? = null
@@ -200,8 +206,17 @@ class VideoPlayerViewModel(private val appContext: Context) {
         val m = mpv ?: return false
         if (_state.value.boosting) return true
         m.setPropertyDouble("speed", boostSpeed.coerceIn(0.1, 4.0))
-        _state.value = _state.value.copy(boosting = true)
+        _state.value = _state.value.copy(boosting = true, boostSpeed = boostSpeed)
         return true
+    }
+
+    /** 长按倍速条拖动时实时更新临时倍速（0.25–4.0，不影响用户设定的常驻倍速） */
+    fun setBoostSpeed(value: Double) {
+        val m = mpv ?: return
+        if (!_state.value.boosting) return
+        val v = value.coerceIn(0.25, 4.0)
+        m.setPropertyDouble("speed", v)
+        _state.value = _state.value.copy(boostSpeed = v)
     }
 
     /** 退出临时倍速（长按结束/取消）；恢复用户设定的倍速 */
@@ -211,6 +226,14 @@ class VideoPlayerViewModel(private val appContext: Context) {
         m.setPropertyDouble("speed", _state.value.speed.coerceIn(0.1, 4.0))
         _state.value = _state.value.copy(boosting = false)
     }
+
+    // ---------- 夜间模式（画面加暗色遮罩降低亮度，控件保持明亮；持久化） ----------
+    fun setNightMode(on: Boolean) {
+        prefs.edit().putBoolean(KEY_NIGHT_MODE, on).apply()
+        _state.value = _state.value.copy(nightMode = on)
+    }
+
+    fun toggleNightMode() = setNightMode(!_state.value.nightMode)
 
     fun setVolume(value: Double) {
         mpv?.setPropertyDouble("volume", value.coerceIn(0.0, 130.0))
@@ -275,7 +298,7 @@ class VideoPlayerViewModel(private val appContext: Context) {
         mpv = null
         openFds.forEach { runCatching { ParcelFileDescriptor.adoptFd(it).close() } }
         openFds.clear()
-        _state.value = VideoUiState()
+        _state.value = VideoUiState(nightMode = prefs.getBoolean(KEY_NIGHT_MODE, false))
         _asrState.value = AsrState.Idle
     }
 
@@ -372,5 +395,8 @@ class VideoPlayerViewModel(private val appContext: Context) {
         _asrState.value = AsrState.Idle
     }
 
-    companion object { private const val TAG = "VideoPlayerVM" }
+    companion object {
+        private const val TAG = "VideoPlayerVM"
+        private const val KEY_NIGHT_MODE = "night_mode"
+    }
 }
