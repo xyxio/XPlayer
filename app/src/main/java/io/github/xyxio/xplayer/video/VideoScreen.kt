@@ -91,7 +91,15 @@ import java.util.Locale
  * 字幕：控制栏「字幕」按钮打开面板，可「AI 识别字幕」（离线 Vosk 中文模型），生成后自动显示并缓存。
  */
 @Composable
-fun VideoScreen(viewModel: VideoPlayerViewModel, onBack: () -> Unit) {
+fun VideoScreen(
+    viewModel: VideoPlayerViewModel,
+    onBack: () -> Unit,
+    /**
+     * 返回键层级处理：视频页内还有子层级（最近播放页/播放单详情）时返回 true 并处理返回；
+     * 已在视频根页返回 false，VideoScreen 再退出视频页。
+     */
+    onBackHandled: () -> Boolean = { false },
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val asrState by viewModel.asrState.collectAsStateWithLifecycle()
     var controlsVisible by remember { mutableStateOf(true) }
@@ -119,7 +127,15 @@ fun VideoScreen(viewModel: VideoPlayerViewModel, onBack: () -> Unit) {
         }
     }
 
-    BackHandler(onBack = onBack)
+    // 返回键：字幕/倍速面板（本页处理）→ 其余层级（最近播放页/播放单详情）由 onBackHandled
+    // 判定并逐级返回；返回 false = 已在视频根页，才真正退出视频页
+    BackHandler(enabled = showSubtitlePanel || showSpeedPanel) {
+        showSubtitlePanel = false
+        showSpeedPanel = false
+    }
+    BackHandler(enabled = !showSubtitlePanel && !showSpeedPanel) {
+        if (!onBackHandled()) onBack()
+    }
 
     DisposableEffect(Unit) {
         onDispose { viewModel.release() }

@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1~M17 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号 均装机验证）· 最后更新 2026-12-21
+> 状态：M1~M18 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回 均装机验证）· 最后更新 2026-12-22
 
 ## 1. 目标与边界
 
@@ -108,6 +108,10 @@ LyricEntry (trackId, source, format, data)    ← 缓存歌词
 - **M15 倍速条改为分段档位**：去掉 0.25x 无极调速；`BOOST_STOPS = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0]` 共 8 档等距排列，每档一个刻度标签与圆点，当前档位浅蓝高亮 + 滑块；`VideoPlayerViewModel.snapBoostSpeed()` 把任意输入吸附到最近 0.5x 档位，`beginBoost`/`setBoostSpeed` 均走吸附，长按后滑动按轨道比例映射 0.5–4.0 再吸附；下排仍显示「当前档位 + Speed Playing」
 - **M16 常规固定倍速**：`VideoUiState.speed` 为常驻倍速（`FIXED_SPEED_STOPS = [0.5..4.0]` 8 档）；`setSpeed(v)` 吸附 0.5x 档位、写入 SharedPreferences `xplayer_video` 的 `fixed_speed`、立即 `mpv.setPropertyDouble("speed", v)`（长按临时倍速中则只记常驻值，松手恢复）；`ensureMpv`/`loadCurrent`/`attachSurface` 均重新应用常驻倍速（新实例、切视频后仍保持）；视频播放页顶栏新增倍速按钮（`Surface` 胶囊，显示 `formatFixedSpeed(state.speed)`，非 1.0x 时浅蓝高亮），点击弹出 `FixedSpeedPanel` 底部面板：标题「固定倍速」+ 说明 + 4×2 档位网格（选中浅蓝）+ 当前值提示 +「恢复原速」；长按倍速条松手 `endBoost()` 恢复到常驻 `speed`
 - **M17 歌曲序号**：`TrackRow` 增加 `index: Int?` 参数（null = 不显示）；「全部歌曲」与歌单详情传 `i + 1`，行首渲染右对齐固定宽（32dp）序号 + 12dp 间距，再接封面列；视频列表（播放单详情/最近播放）不传序号保持原样
+- **M18 手势导航优化**：
+  - 音乐 Tab 左右滑动切换：两个 Tab 页改为 `HorizontalPager`（`rememberPagerState { AUDIO_TABS.size }`），`LaunchedEffect(tab)` 双向同步 `tab ↔ pagerState.currentPage`（点 Tab 跳页、滑动翻页均同步指示条与 FAB）
+  - 返回键逐级返回：`LibraryScreen` 内 `BackHandler`（声明在派生状态 `isAudio/inVideoDetail/inRecentVideos` 之后）：歌单详情（`tab==0 && selectedPlaylist!=null`）→ `closePlaylist()`；最近播放页（`inRecentVideos`）→ `closeRecentVideos()`；播放单详情（`inVideoDetail`）→ `closeVideoPlaylist()`；根页无 BackHandler，交给系统（退出应用）
+  - `VideoScreen` 改为 `onBackHandled: () -> Boolean` 回调（默认 false）：字幕/倍速面板打开时返回键先关面板；否则交给 `onBackHandled()` 判定媒体库内层级（MainActivity 里按 LibraryViewModel 的视频层级关闭），返回 false 才退出视频页
 
 ## 8. M7 数据模型补充（私有曲库）
 

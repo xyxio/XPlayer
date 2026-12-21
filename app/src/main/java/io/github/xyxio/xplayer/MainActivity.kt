@@ -92,7 +92,19 @@ fun XPlayerApp() {
     }
 
     if (showVideo) {
-        VideoScreen(viewModel = videoVm, onBack = { showVideo = false })
+        VideoScreen(
+            viewModel = videoVm,
+            onBack = { showVideo = false },
+            // 返回键逐级返回：最近播放页 → 播放单详情 → 视频根页（返回 false 才退出视频页）
+            onBackHandled = {
+                val lib = libraryVm
+                when {
+                    lib.showRecentVideos.value -> { lib.closeRecentVideos(); true }
+                    lib.selectedVideoPlaylist.value != null -> { lib.closeVideoPlaylist(); true }
+                    else -> false
+                }
+            },
+        )
     } else if (showPlayer) {
         PlayerScreen(viewModel = playerVm, onBack = { showPlayer = false })
     } else {

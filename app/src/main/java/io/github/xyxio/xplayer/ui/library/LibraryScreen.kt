@@ -152,6 +152,19 @@ fun LibraryScreen(
     val inRecentVideos = !isAudio && showRecentVideos
     val inVideoRoot = !isAudio && !inVideoDetail && !inRecentVideos
 
+    // 返回键逐级返回（媒体库内层级，优先级从高到低）：
+    // 歌单详情 → 歌单列表；最近播放页 → 视频播放单列表 → 视频根页；音乐 Tab 内歌单详情同理
+    androidx.activity.compose.BackHandler(enabled = isAudio && tab == 0 && selectedPlaylist != null) {
+        viewModel.closePlaylist()
+    }
+    androidx.activity.compose.BackHandler(enabled = !isAudio && inRecentVideos) {
+        viewModel.closeRecentVideos()
+    }
+    androidx.activity.compose.BackHandler(enabled = !isAudio && inVideoDetail) {
+        viewModel.closeVideoPlaylist()
+    }
+
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
@@ -232,34 +245,49 @@ fun LibraryScreen(
                         )
                     }
                 }
-                when (tab) {
-                    0 -> {
-                        val pid = selectedPlaylist
-                        if (pid == null) {
-                            PlaylistListTab(
-                                playlists = playlists,
-                                onOpen = { viewModel.openPlaylist(it) },
-                                onRename = { renameTarget = it },
-                                onDelete = { deleteTarget = it },
-                            )
-                        } else {
-                            PlaylistDetailTab(
-                                name = selectedPlaylistName,
-                                songs = playlistSongs,
-                                display = display,
-                                onBack = { viewModel.closePlaylist() },
-                                onPlay = onPlay,
-                                onRemove = { track -> viewModel.removeFromPlaylist(pid, track.id) },
-                            )
-                        }
+                // 歌单 ↔ 全部歌曲 支持左右滑动切换（HorizontalPager，页面跟随手势滑动）
+                val pagerState = androidx.compose.foundation.pager.rememberPagerState { AUDIO_TABS.size }
+                LaunchedEffect(tab) {
+                    if (pagerState.currentPage != tab || pagerState.targetPage != tab) {
+                        pagerState.scrollToPage(tab)
                     }
-                    1 -> AllSongsTab(
-                        tracks = uploaded,
-                        display = display,
-                        onPlay = onPlay,
-                        onAddToPlaylist = { addToPlaylistFor = it },
-                        onDelete = { deleteSongTarget = it },
-                    )
+                }
+                LaunchedEffect(pagerState.currentPage) {
+                    if (tab != pagerState.currentPage) tab = pagerState.currentPage
+                }
+                androidx.compose.foundation.pager.HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                ) { page ->
+                    when (page) {
+                        0 -> {
+                            val pid = selectedPlaylist
+                            if (pid == null) {
+                                PlaylistListTab(
+                                    playlists = playlists,
+                                    onOpen = { viewModel.openPlaylist(it) },
+                                    onRename = { renameTarget = it },
+                                    onDelete = { deleteTarget = it },
+                                )
+                            } else {
+                                PlaylistDetailTab(
+                                    name = selectedPlaylistName,
+                                    songs = playlistSongs,
+                                    display = display,
+                                    onBack = { viewModel.closePlaylist() },
+                                    onPlay = onPlay,
+                                    onRemove = { track -> viewModel.removeFromPlaylist(pid, track.id) },
+                                )
+                            }
+                        }
+                        1 -> AllSongsTab(
+                            tracks = uploaded,
+                            display = display,
+                            onPlay = onPlay,
+                            onAddToPlaylist = { addToPlaylistFor = it },
+                            onDelete = { deleteSongTarget = it },
+                        )
+                    }
                 }
             } else {
                 // 视频页：无导航栏，只有「视频播放单」；右下角为最近播放 + 新建播放单
