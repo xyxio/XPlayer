@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1~M24 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化 均装机验证）· 最后更新 2026-12-23
+> 状态：M1~M25 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入 均装机验证）· 最后更新 2026-12-23
 
 ## 1. 目标与边界
 
@@ -125,6 +125,7 @@ LyricEntry (trackId, source, format, data)    ← 缓存歌词
   - 视频→音乐固定落全部歌曲：删除 `LaunchedEffect(kind) { tab = 0 }`（kind 一变化就把 tab 重置为歌单，是右滑总落歌单的根因）；`LaunchedEffect(kind)` 的 AUDIO && currentPage==2 分支改为 `setTab(1); scrollToPage(1)`
   - 歌曲播放页返回键：`PlayerScreen` 新增 `BackHandler`（弹窗打开先关弹窗，否则 `onBack()` 回媒体库）；`tab` 从 `rememberSaveable` 提升为 `LibraryViewModel.audioTab` StateFlow（`setAudioTab`），进入播放页再返回能恢复进入前的音乐 Tab
   - 视频子层级禁左滑：`HorizontalPager(userScrollEnabled = !(kind == VIDEO && (inVideoDetail || inRecentVideos)))`，在播放单详情/最近播放页内滑动不响应
+- **M25 视频导入**：`MusicImporter.importVideos(uris)` 用 `OpenMultipleDocuments` + `video/*` 选中的视频复制到 `filesDir/videos`，MediaMetadataRetriever 读时长/标题后入库 `MediaTrack(kind=VIDEO, uploaded=true, id=负数)`；`dao.findByDisplayName(name, VIDEO)` 去重（含扫描来的同名条目），重复项跳过并提示「没有导入新视频」；`MediaRepository._videoImportState` → `LibraryViewModel.videoImportState` → snackbar；视频根页 FAB 列新增 `ExtendedFloatingActionButton("导入视频")`
 
 ## 8. M7 数据模型补充（私有曲库）
 

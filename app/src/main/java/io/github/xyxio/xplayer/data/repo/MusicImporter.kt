@@ -22,6 +22,19 @@ data class ImportResult(val imported: Int, val skipped: Int, val lyrics: Int) {
         }
 }
 
+/** 视频导入结果 */
+data class VideoImportResult(val imported: Int, val skipped: Int) {
+    val summary: String
+        get() = buildString {
+            if (imported > 0) {
+                append("已导入 $imported 个视频")
+                if (skipped > 0) append("，跳过 $skipped 个")
+            } else {
+                append("没有导入新视频")
+            }
+        }
+}
+
 /**
  * 私有曲库导入：把用户通过系统文件选择器选中的音频/歌词复制到应用私有目录
  * （filesDir/music、filesDir/lyrics），并读取标签写入 media_track(uploaded=1)。
@@ -35,6 +48,74 @@ class MusicImporter(
     private val musicDir = File(context.filesDir, "music")
     private val lyricsDir = File(context.filesDir, "lyrics")
     private val coversDir = File(context.filesDir, "covers")
+    private val videosDir = File(context.filesDir, "videos")
+
+    /**
+     * 导入视频：把系统文件选择器选中的视频复制进私有目录 filesDir/videos 并入库
+     * （kind=2 VIDEO, uploaded=true），返回导入/跳过数量。
+     */
+    suspend fun importVideos(uris: List<Uri>): VideoImportResult = withContext(Dispatchers.IO) {
+        videosDir.mkdirs()
+        var imported = 0
+        var skipped = 0
+        var nextId = (dao.minUploadedId() ?: 0L) - 1
+        for (uri in uris) {
+            val name = displayName(uri)
+            if (name.isNullOrBlank()) { skipped++; continue }
+            val ext = name.substringAfterLast('.', "").lowercase()
+            if (ext !in VIDEO_EXTS) { skipped++; continue }
+            // 同名视频已存在（无论扫描来的还是之前导入的）：跳过，避免列表里出现重复条目
+            if (dao.findByDisplayName(name, MediaKind.VIDEO.value) != null) { skipped++; continue }
+            val target = File(videosDir, name)
+            if (!copyTo(uri, target)) { skipped++; continue }
+            val id = nextId--
+            var duration = 0L
+            val mmr = MediaMetadataRetriever()
+            try {
+                mmr.setDataSource(target.absolutePath)
+                duration = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            } catch (_: Exception) {
+            } finally {
+                runCatching { mmr.release() }
+            }
+            val title = mmrTitle(target) ?: name.substringBeforeLast('.').ifBlank { name }
+            dao.insertUploaded(
+                MediaTrack(
+                    id = id,
+                    kind = MediaKind.VIDEO.value,
+                    title = title,
+                    artist = null,
+                    album = null,
+                    albumArtist = null,
+                    durationMs = duration,
+                    bitrate = if (duration > 0) (target.length() * 8 / duration).toInt() else 0,
+                    size = target.length(),
+                    year = 0,
+                    genre = null,
+                    trackNumber = 0,
+                    discNumber = 0,
+                    mimeType = MIME_BY_EXT[ext] ?: "video/$ext",
+                    filePath = target.absolutePath,
+                    parentPath = videosDir.absolutePath,
+                    displayName = name,
+                    dateModified = target.lastModified() / 1000,
+                    dateAdded = System.currentTimeMillis(),
+                    uploaded = true,
+                )
+            )
+            imported++
+        }
+        VideoImportResult(imported, skipped)
+    }
+
+    /** 读视频容器的标题元数据（没有就返回 null） */
+    private fun mmrTitle(file: File): String? {
+        val mmr = MediaMetadataRetriever()
+        return try {
+            mmr.setDataSource(file.absolutePath)
+            mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.trim()?.takeIf { it.isNotEmpty() }
+        } catch (_: Exception) { null } finally { runCatching { mmr.release() } }
+    }
 
     suspend fun import(uris: List<Uri>): ImportResult = withContext(Dispatchers.IO) {
         musicDir.mkdirs()
@@ -255,6 +336,7 @@ class MusicImporter(
 
     companion object {
         private val AUDIO_EXTS = setOf("mp3", "flac", "m4a", "aac", "wav", "ogg", "opus", "ape", "wma", "alac", "mka")
+        private val VIDEO_EXTS = setOf("mp4", "mkv", "webm", "avi", "mov", "flv", "ts", "m4v", "3gp", "rmvb", "wmv", "mpg", "mpeg", "m2ts", "ogv")
         private val MIME_BY_EXT = mapOf(
             "mp3" to "audio/mpeg",
             "flac" to "audio/flac",
@@ -267,6 +349,20 @@ class MusicImporter(
             "ape" to "audio/ape",
             "wma" to "audio/x-ms-wma",
             "mka" to "audio/x-matroska",
+            "mp4" to "video/mp4",
+            "mkv" to "video/x-matroska",
+            "webm" to "video/webm",
+            "avi" to "video/x-msvideo",
+            "mov" to "video/quicktime",
+            "flv" to "video/x-flv",
+            "ts" to "video/mp2t",
+            "m4v" to "video/mp4",
+            "3gp" to "video/3gpp",
+            "wmv" to "video/x-ms-wmv",
+            "mpg" to "video/mpeg",
+            "mpeg" to "video/mpeg",
+            "rmvb" to "video/x-pn-realvideo",
+            "ogv" to "video/ogg",
         )
     }
 }

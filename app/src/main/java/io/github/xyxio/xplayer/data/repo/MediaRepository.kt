@@ -66,6 +66,23 @@ class MediaRepository private constructor(private val context: Context) {
         }
     }
 
+    // ---------- 视频导入 ----------
+    private val _videoImportState = MutableStateFlow<VideoImportResult?>(null)
+    val videoImportState: StateFlow<VideoImportResult?> = _videoImportState.asStateFlow()
+
+    fun clearVideoImportState() { _videoImportState.value = null }
+
+    fun importVideos(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        scope.launch {
+            try {
+                _videoImportState.value = importer.importVideos(uris)
+            } catch (e: Exception) {
+                _videoImportState.value = VideoImportResult(0, uris.size)
+            }
+        }
+    }
+
     /** 删除上传歌曲：私有文件 + 歌词 + 歌单关联 + 记录一并清理 */
     fun deleteUploaded(track: MediaTrack) {
         if (!track.uploaded) return

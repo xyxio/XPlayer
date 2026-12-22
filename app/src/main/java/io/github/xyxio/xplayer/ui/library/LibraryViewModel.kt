@@ -94,6 +94,9 @@ class LibraryViewModel(
     val importState: StateFlow<ImportResult?> = repo.importState
     fun clearImportState() = repo.clearImportState()
     fun importSongs(uris: List<Uri>) = repo.importSongs(uris)
+    val videoImportState: StateFlow<io.github.xyxio.xplayer.data.repo.VideoImportResult?> = repo.videoImportState
+    fun clearVideoImportState() = repo.clearVideoImportState()
+    fun importVideos(uris: List<Uri>) = repo.importVideos(uris)
     fun deleteUploaded(track: MediaTrack) = repo.deleteUploaded(track)
     val trimState: StateFlow<io.github.xyxio.xplayer.data.repo.MediaRepository.TrimState> = repo.trimState
     fun clearTrimState() = repo.clearTrimState()

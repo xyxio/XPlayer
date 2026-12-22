@@ -122,11 +122,19 @@ fun LibraryScreen(
     val videoTracks by viewModel.tracks.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val trimState by viewModel.trimState.collectAsState()
+    val videoImportState by viewModel.videoImportState.collectAsState()
 
     LaunchedEffect(importState) {
         importState?.let {
             snackbarHostState.showSnackbar(it.summary)
             viewModel.clearImportState()
+        }
+    }
+
+    LaunchedEffect(videoImportState) {
+        videoImportState?.let {
+            snackbarHostState.showSnackbar(it.summary)
+            viewModel.clearVideoImportState()
         }
     }
 
@@ -167,6 +175,12 @@ fun LibraryScreen(
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
         if (uris.isNotEmpty()) viewModel.importSongs(uris)
+    }
+    // 视频导入：系统文件选择器挑视频（video/*），支持多选
+    val videoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) viewModel.importVideos(uris)
     }
 
     val isAudio = kind == MediaKind.AUDIO
@@ -216,6 +230,12 @@ fun LibraryScreen(
                     ) {
                         Icon(Icons.Default.History, contentDescription = "最近播放")
                     }
+                    Spacer(Modifier.height(12.dp))
+                    ExtendedFloatingActionButton(
+                        onClick = { videoPicker.launch(arrayOf("video/*")) },
+                        icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                        text = { Text("导入视频") },
+                    )
                     Spacer(Modifier.height(12.dp))
                     ExtendedFloatingActionButton(
                         onClick = { showCreateVideoPlaylist = true },
@@ -1233,7 +1253,7 @@ private fun VideoPlaylistListTab(
     if (playlists.isEmpty()) {
         EmptyHint(
             title = "还没有视频播放单",
-            subtitle = "点右下角「新建播放单」，把视频整理成自己的播放单\n也可以点右下角的历史按钮查看最近播放",
+            subtitle = "点右下角「导入视频」从手机里选视频，或点「新建播放单」整理成播放单\n也可以点右下角的历史按钮查看最近播放",
         )
         return
     }

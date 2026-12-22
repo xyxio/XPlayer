@@ -20,6 +20,10 @@ interface MediaTrackDao {
     @Query("SELECT * FROM media_track WHERE uploaded = 1 AND displayName = :name LIMIT 1")
     suspend fun findUploadedByName(name: String): MediaTrack?
 
+    /** 按显示文件名查任意条目（含扫描来的 uploaded=0），用于导入去重 */
+    @Query("SELECT * FROM media_track WHERE displayName = :name AND kind = :kind LIMIT 1")
+    suspend fun findByDisplayName(name: String, kind: Int): MediaTrack?
+
     @Query("SELECT * FROM media_track WHERE uploaded = 1")
     suspend fun uploadedAll(): List<MediaTrack>
 
