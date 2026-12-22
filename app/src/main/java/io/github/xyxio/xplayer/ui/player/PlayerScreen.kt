@@ -1,5 +1,6 @@
 package io.github.xyxio.xplayer.ui.player
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -93,6 +94,15 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
     // 进入播放页必加载一次（同一首歌重复进入时 currentIndex 不变，LaunchedEffect 不会重跑）
     LaunchedEffect(Unit) { viewModel.loadLyricsFor(ui.currentIndex) }
     LaunchedEffect(ui.currentIndex) { viewModel.loadLyricsFor(ui.currentIndex) }
+
+    // 系统返回键：先关弹窗，否则回到进入本页前的媒体库页面（不直接退出应用）
+    BackHandler(enabled = showSpeedDialog || showTimerDialog) {
+        showSpeedDialog = false
+        showTimerDialog = false
+    }
+    BackHandler(enabled = !showSpeedDialog && !showTimerDialog) {
+        onBack()
+    }
 
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),

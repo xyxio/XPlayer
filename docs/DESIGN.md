@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1~M23 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字 均装机验证）· 最后更新 2026-12-23
+> 状态：M1~M24 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化 均装机验证）· 最后更新 2026-12-23
 
 ## 1. 目标与边界
 
@@ -121,6 +121,10 @@ LyricEntry (trackId, source, format, data)    ← 缓存歌词
 - **M21 播放页去封面**：歌词区改为 `if (hasLyrics) LyricColumn else 居中「无歌词」文本（未在播放时显示「未在播放」）`，删除封面 Surface/AsyncImage 分支与 `showCover`/`coverPath` UI 状态；`coverPath` StateFlow 保留在 VM 备用
 - **M22 统一滑动导航**：媒体库内容区改为单一 `HorizontalPager`（3 页：0=歌单、1=全部歌曲、2=视频），TabRow 行仅在音乐侧显示；三向同步——`LaunchedEffect(tab)` 点 Tab 跳页（仅 currentPage<2）、`LaunchedEffect(kind)` 点 SegmentedButton 跳页（VIDEO→page2，AUDIO→回 tab 所在页）、`LaunchedEffect(currentPage)` 滑动驱动 tab 与 kind（page≤1→AUDIO+tab=p，page2→VIDEO）；视频 Tab 的 LazyColumn 补 `fillMaxSize()`（此前漏掉导致 Pager 页内垂直居中）
 - **M23 去播放位置数字**：删除 `PlayerScreen` 顶栏 `Text(if (ui.currentIndex >= 0) "${ui.currentIndex + 1}" else "")`（当前列表第几首的指示），顶栏仅剩返回键与定时倒计时 chip
+- **M24 手势与返回优化**：
+  - 视频→音乐固定落全部歌曲：删除 `LaunchedEffect(kind) { tab = 0 }`（kind 一变化就把 tab 重置为歌单，是右滑总落歌单的根因）；`LaunchedEffect(kind)` 的 AUDIO && currentPage==2 分支改为 `setTab(1); scrollToPage(1)`
+  - 歌曲播放页返回键：`PlayerScreen` 新增 `BackHandler`（弹窗打开先关弹窗，否则 `onBack()` 回媒体库）；`tab` 从 `rememberSaveable` 提升为 `LibraryViewModel.audioTab` StateFlow（`setAudioTab`），进入播放页再返回能恢复进入前的音乐 Tab
+  - 视频子层级禁左滑：`HorizontalPager(userScrollEnabled = !(kind == VIDEO && (inVideoDetail || inRecentVideos)))`，在播放单详情/最近播放页内滑动不响应
 
 ## 8. M7 数据模型补充（私有曲库）
 

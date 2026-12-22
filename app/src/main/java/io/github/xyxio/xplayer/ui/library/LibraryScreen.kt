@@ -101,8 +101,10 @@ fun LibraryScreen(
     onOpenPlayer: () -> Unit = {},
 ) {
     val kind by viewModel.kind.collectAsState()
-    var tab by rememberSaveable { mutableIntStateOf(0) }
-    LaunchedEffect(kind) { tab = 0 }
+    // Tab 提升到 ViewModel：从播放页返回媒体库时能恢复进入前所在的 Tab（歌单/全部歌曲）
+    val audioTab by viewModel.audioTab.collectAsState()
+    val tab = audioTab
+    fun setTab(i: Int) { viewModel.setAudioTab(i) }
 
     val uploaded by viewModel.uploadedTracks.collectAsState()
     val playlists by viewModel.playlists.collectAsState()
@@ -255,7 +257,7 @@ fun LibraryScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TabRow(selectedTabIndex = tab, modifier = Modifier.weight(1f)) {
                         AUDIO_TABS.forEachIndexed { i, t ->
-                            Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) })
+                            Tab(selected = tab == i, onClick = { setTab(i) }, text = { Text(t) })
                         }
                     }
                     IconButton(onClick = { showDisplaySettings = true }) {
@@ -271,6 +273,8 @@ fun LibraryScreen(
             // 全部歌曲继续左滑直接进视频页，视频页右滑回音乐；SegmentedButton/TabRow 点击与滑动双向同步
             val pagerState = androidx.compose.foundation.pager.rememberPagerState { 3 }
             LaunchedEffect(tab) {
+                // 仅当「用户正在音乐侧」且点的是另一个音乐 Tab 时才跳页；
+                // 从视频页滑回音乐（currentPage==2 或刚切 kind）时不抢回旧的 tab
                 if (pagerState.currentPage != tab && pagerState.currentPage < 2) {
                     pagerState.scrollToPage(tab)
                 }
@@ -278,14 +282,17 @@ fun LibraryScreen(
             LaunchedEffect(kind) {
                 when {
                     kind == MediaKind.VIDEO && pagerState.currentPage != 2 -> pagerState.scrollToPage(2)
-                    kind == MediaKind.AUDIO && pagerState.currentPage == 2 ->
-                        pagerState.scrollToPage(if (tab in 0..1) tab else 1)
+                    // 从视频页回音乐侧：固定落在「全部歌曲」(page 1)，不回到上次的歌单页
+                    kind == MediaKind.AUDIO && pagerState.currentPage == 2 -> {
+                        setTab(1)
+                        pagerState.scrollToPage(1)
+                    }
                 }
             }
             LaunchedEffect(pagerState.currentPage) {
                 when (val p = pagerState.currentPage) {
                     0, 1 -> {
-                        if (tab != p) tab = p
+                        if (tab != p) setTab(p)
                         if (kind != MediaKind.AUDIO) viewModel.setKind(MediaKind.AUDIO)
                     }
                     else -> if (kind != MediaKind.VIDEO) viewModel.setKind(MediaKind.VIDEO)
@@ -294,6 +301,8 @@ fun LibraryScreen(
             androidx.compose.foundation.pager.HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxWidth().weight(1f),
+                // 视频播放单详情 / 最近播放页内禁止左滑到音乐页（用户应先用返回键退出子层级）
+                userScrollEnabled = !(kind == MediaKind.VIDEO && (inVideoDetail || inRecentVideos)),
             ) { page ->
                 when (page) {
                     0 -> {

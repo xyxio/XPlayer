@@ -48,6 +48,11 @@ class LibraryViewModel(
     private val _kind = MutableStateFlow(MediaKind.AUDIO)
     val kind: StateFlow<MediaKind> = _kind.asStateFlow()
 
+    /** 音乐侧 Tab（0=歌单 1=全部歌曲）。提升到 VM：离开媒体库页（进播放页）再返回时能回到进入前的页 */
+    private val _audioTab = MutableStateFlow(0)
+    val audioTab: StateFlow<Int> = _audioTab.asStateFlow()
+    fun setAudioTab(tab: Int) { _audioTab.value = tab.coerceIn(0, 1) }
+
     fun setKind(kind: MediaKind) {
         _kind.value = kind
         if (kind == MediaKind.VIDEO) {
