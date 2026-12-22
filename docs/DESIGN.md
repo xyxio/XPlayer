@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1~M21 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面 均装机验证）· 最后更新 2026-12-23
+> 状态：M1~M22 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航 均装机验证）· 最后更新 2026-12-23
 
 ## 1. 目标与边界
 
@@ -119,6 +119,7 @@ LyricEntry (trackId, source, format, data)    ← 缓存歌词
   - 编辑标签：菜单「编辑标签」→ `EditTagsDialog`（歌名必填/歌手/专辑预填）→ `dao.updateTags`（仅 uploaded=1）持久化，Room Flow 列表即时刷新
   - 裁剪歌曲：菜单「裁剪歌曲」→ `TrimDialog`（起止秒校验 0≤start<end≤时长 + 进度条）→ `AudioTrim.trimToWav`：独立 libmpv 实例 `ao=pcm` + `start/length` + `untimed` 导出 s16 44.1kHz 立体声裸 PCM，补 44 字节 WAV 头；`MusicImporter.insertFile` 读时长入库新条目「原标题(剪辑)」（`MediaRepository.trimSong` 状态机 Idle/Running/Done/Failed → snackbar）；原歌保留
 - **M21 播放页去封面**：歌词区改为 `if (hasLyrics) LyricColumn else 居中「无歌词」文本（未在播放时显示「未在播放」）`，删除封面 Surface/AsyncImage 分支与 `showCover`/`coverPath` UI 状态；`coverPath` StateFlow 保留在 VM 备用
+- **M22 统一滑动导航**：媒体库内容区改为单一 `HorizontalPager`（3 页：0=歌单、1=全部歌曲、2=视频），TabRow 行仅在音乐侧显示；三向同步——`LaunchedEffect(tab)` 点 Tab 跳页（仅 currentPage<2）、`LaunchedEffect(kind)` 点 SegmentedButton 跳页（VIDEO→page2，AUDIO→回 tab 所在页）、`LaunchedEffect(currentPage)` 滑动驱动 tab 与 kind（page≤1→AUDIO+tab=p，page2→VIDEO）；视频 Tab 的 LazyColumn 补 `fillMaxSize()`（此前漏掉导致 Pager 页内垂直居中）
 
 ## 8. M7 数据模型补充（私有曲库）
 

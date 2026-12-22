@@ -266,73 +266,86 @@ fun LibraryScreen(
                         )
                     }
                 }
-                // 歌单 ↔ 全部歌曲 支持左右滑动切换（HorizontalPager，页面跟随手势滑动）
-                val pagerState = androidx.compose.foundation.pager.rememberPagerState { AUDIO_TABS.size }
-                LaunchedEffect(tab) {
-                    if (pagerState.currentPage != tab || pagerState.targetPage != tab) {
-                        pagerState.scrollToPage(tab)
+            }
+            // 统一 3 页 Pager：0=歌单 1=全部歌曲 2=视频。
+            // 全部歌曲继续左滑直接进视频页，视频页右滑回音乐；SegmentedButton/TabRow 点击与滑动双向同步
+            val pagerState = androidx.compose.foundation.pager.rememberPagerState { 3 }
+            LaunchedEffect(tab) {
+                if (pagerState.currentPage != tab && pagerState.currentPage < 2) {
+                    pagerState.scrollToPage(tab)
+                }
+            }
+            LaunchedEffect(kind) {
+                when {
+                    kind == MediaKind.VIDEO && pagerState.currentPage != 2 -> pagerState.scrollToPage(2)
+                    kind == MediaKind.AUDIO && pagerState.currentPage == 2 ->
+                        pagerState.scrollToPage(if (tab in 0..1) tab else 1)
+                }
+            }
+            LaunchedEffect(pagerState.currentPage) {
+                when (val p = pagerState.currentPage) {
+                    0, 1 -> {
+                        if (tab != p) tab = p
+                        if (kind != MediaKind.AUDIO) viewModel.setKind(MediaKind.AUDIO)
                     }
+                    else -> if (kind != MediaKind.VIDEO) viewModel.setKind(MediaKind.VIDEO)
                 }
-                LaunchedEffect(pagerState.currentPage) {
-                    if (tab != pagerState.currentPage) tab = pagerState.currentPage
-                }
-                androidx.compose.foundation.pager.HorizontalPager(
-                    state = pagerState,
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                ) { page ->
-                    when (page) {
-                        0 -> {
-                            val pid = selectedPlaylist
-                            if (pid == null) {
-                                PlaylistListTab(
-                                    playlists = playlists,
-                                    onOpen = { viewModel.openPlaylist(it) },
-                                    onRename = { renameTarget = it },
-                                    onDelete = { deleteTarget = it },
-                                )
-                            } else {
-                                PlaylistDetailTab(
-                                    name = selectedPlaylistName,
-                                    songs = playlistSongs,
-                                    display = display,
-                                    onBack = { viewModel.closePlaylist() },
-                                    onPlay = onPlay,
-                                    onRemove = { track -> viewModel.removeFromPlaylist(pid, track.id) },
-                                )
-                            }
+            }
+            androidx.compose.foundation.pager.HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+            ) { page ->
+                when (page) {
+                    0 -> {
+                        val pid = selectedPlaylist
+                        if (pid == null) {
+                            PlaylistListTab(
+                                playlists = playlists,
+                                onOpen = { viewModel.openPlaylist(it) },
+                                onRename = { renameTarget = it },
+                                onDelete = { deleteTarget = it },
+                            )
+                        } else {
+                            PlaylistDetailTab(
+                                name = selectedPlaylistName,
+                                songs = playlistSongs,
+                                display = display,
+                                onBack = { viewModel.closePlaylist() },
+                                onPlay = onPlay,
+                                onRemove = { track -> viewModel.removeFromPlaylist(pid, track.id) },
+                            )
                         }
-                        1 -> AllSongsTab(
-                            tracks = uploaded,
-                            display = display,
-                            onPlay = onPlay,
-                            onAddToPlaylist = { addToPlaylistFor = it },
-                            onDelete = { deleteSongTarget = it },
-                            onEditTags = { editTagsTarget = it },
-                            onTrim = { trimTarget = it },
+                    }
+                    1 -> AllSongsTab(
+                        tracks = uploaded,
+                        display = display,
+                        onPlay = onPlay,
+                        onAddToPlaylist = { addToPlaylistFor = it },
+                        onDelete = { deleteSongTarget = it },
+                        onEditTags = { editTagsTarget = it },
+                        onTrim = { trimTarget = it },
+                    )
+                    // 视频页：无导航栏，只有「视频播放单」；右下角为最近播放 + 新建播放单
+                    else -> when {
+                        inRecentVideos -> RecentVideosTab(
+                            videos = recentVideos,
+                            onBack = { viewModel.closeRecentVideos() },
+                            onPlay = { list, idx -> onPlay(list, idx) },
+                        )
+                        inVideoDetail -> VideoPlaylistDetailTab(
+                            name = selectedVideoPlaylistName,
+                            videos = videoPlaylistSongs,
+                            onBack = { viewModel.closeVideoPlaylist() },
+                            onPlay = { list, idx -> onPlay(list, idx) },
+                            onRemove = { track -> viewModel.removeFromVideoPlaylist(selectedVideoPlaylist!!, track.id) },
+                        )
+                        else -> VideoPlaylistListTab(
+                            playlists = videoPlaylists,
+                            onOpen = { viewModel.openVideoPlaylist(it) },
+                            onRename = { videoRenameTarget = it },
+                            onDelete = { videoDeleteTarget = it },
                         )
                     }
-                }
-            } else {
-                // 视频页：无导航栏，只有「视频播放单」；右下角为最近播放 + 新建播放单
-                when {
-                    inRecentVideos -> RecentVideosTab(
-                        videos = recentVideos,
-                        onBack = { viewModel.closeRecentVideos() },
-                        onPlay = { list, idx -> onPlay(list, idx) },
-                    )
-                    inVideoDetail -> VideoPlaylistDetailTab(
-                        name = selectedVideoPlaylistName,
-                        videos = videoPlaylistSongs,
-                        onBack = { viewModel.closeVideoPlaylist() },
-                        onPlay = { list, idx -> onPlay(list, idx) },
-                        onRemove = { track -> viewModel.removeFromVideoPlaylist(selectedVideoPlaylist!!, track.id) },
-                    )
-                    else -> VideoPlaylistListTab(
-                        playlists = videoPlaylists,
-                        onOpen = { viewModel.openVideoPlaylist(it) },
-                        onRename = { videoRenameTarget = it },
-                        onDelete = { videoDeleteTarget = it },
-                    )
                 }
             }
         }
@@ -1215,7 +1228,7 @@ private fun VideoPlaylistListTab(
         )
         return
     }
-    LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 180.dp)) {
+    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 180.dp)) {
         items(playlists, key = { it.id }) { pl ->
             var menu by remember { mutableStateOf(false) }
             ListItem(
