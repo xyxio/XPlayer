@@ -90,6 +90,16 @@ class LibraryViewModel(
     fun clearImportState() = repo.clearImportState()
     fun importSongs(uris: List<Uri>) = repo.importSongs(uris)
     fun deleteUploaded(track: MediaTrack) = repo.deleteUploaded(track)
+    val trimState: StateFlow<io.github.xyxio.xplayer.data.repo.MediaRepository.TrimState> = repo.trimState
+    fun clearTrimState() = repo.clearTrimState()
+
+    /** 编辑歌曲标签（标题/歌手/专辑），列表即时刷新 */
+    fun updateTrackTags(id: Long, title: String, artist: String?, album: String?) {
+        viewModelScope.launch { repo.updateTrackTags(id, title, artist, album) }
+    }
+
+    /** 裁剪歌曲段落（生成新条目，原歌保留） */
+    fun trimSong(track: MediaTrack, startMs: Long, endMs: Long) = repo.trimSong(track, startMs, endMs)
 
     // ---------- 歌单 ----------
     val playlists: StateFlow<List<PlaylistWithCount>> = repo.observePlaylists()

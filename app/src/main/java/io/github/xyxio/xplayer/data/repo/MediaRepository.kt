@@ -83,6 +83,47 @@ class MediaRepository private constructor(private val context: Context) {
         scope.launch { runCatching { importer.backfillCovers() } }
     }
 
+    /** 编辑歌曲标签（标题/歌手/专辑） */
+    suspend fun updateTrackTags(id: Long, title: String, artist: String?, album: String?) =
+        dao.updateTags(id, title.trim(), artist?.trim()?.takeIf { it.isNotEmpty() }, album?.trim()?.takeIf { it.isNotEmpty() })
+
+    /** 裁剪状态 */
+    sealed interface TrimState {
+        data object Idle : TrimState
+        data class Running(val progress: Float) : TrimState
+        data class Done(val message: String) : TrimState
+        data class Failed(val message: String) : TrimState
+    }
+
+    private val _trimState = MutableStateFlow<TrimState>(TrimState.Idle)
+    val trimState: StateFlow<TrimState> = _trimState.asStateFlow()
+
+    fun clearTrimState() { _trimState.value = TrimState.Idle }
+
+    /**
+     * 裁剪上传歌曲的 [startMs]–[endMs] 段落，生成新的上传条目（原歌曲保留）。
+     * 新标题默认「原标题(剪辑)」。
+     */
+    fun trimSong(track: MediaTrack, startMs: Long, endMs: Long) {
+        if (_trimState.value is TrimState.Running) return
+        scope.launch {
+            try {
+                _trimState.value = TrimState.Running(0f)
+                val src = track.filePath ?: throw IllegalStateException("该歌曲没有本地文件")
+                val newTitle = "${track.title}(剪辑)"
+                val safeName = newTitle.replace(Regex("[\\\\/:*?\"<>|]"), "_") + ".wav"
+                val outFile = java.io.File(context.filesDir, "music/$safeName")
+                AudioTrim.trimToWav(context, src, startMs, endMs, outFile) { p ->
+                    _trimState.value = TrimState.Running(p)
+                }
+                val newTrack = importer.insertFile(outFile, newTitle)
+                _trimState.value = TrimState.Done("已生成剪辑：「${newTrack.title}」(${io.github.xyxio.xplayer.ui.formatDuration(newTrack.durationMs)})")
+            } catch (e: Exception) {
+                _trimState.value = TrimState.Failed(e.message ?: e.javaClass.simpleName)
+            }
+        }
+    }
+
     /**
      * 重扫后按文件路径迁移引用：MediaStore 的 _ID 在文件被删除后重新加入时会变化，
      * 这里把旧 id 的播放单关联和字幕缓存目录迁到新 id，避免「播放单变空 / 字幕丢失」。

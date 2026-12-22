@@ -29,6 +29,13 @@ interface MediaTrackDao {
     @Query("UPDATE media_track SET coverPath = :path WHERE id = :id")
     suspend fun updateCoverPath(id: Long, path: String?)
 
+    /** 编辑歌曲标签（标题/歌手/专辑），仅对上传歌曲生效 */
+    @Query(
+        "UPDATE media_track SET title = :title, artist = :artist, album = :album " +
+            "WHERE id = :id AND uploaded = 1"
+    )
+    suspend fun updateTags(id: Long, title: String, artist: String?, album: String?)
+
     @Query("SELECT MIN(id) FROM media_track WHERE uploaded = 1")
     suspend fun minUploadedId(): Long?
 

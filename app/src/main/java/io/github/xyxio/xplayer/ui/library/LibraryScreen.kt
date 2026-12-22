@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
@@ -50,6 +51,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -82,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import io.github.xyxio.xplayer.data.db.MediaTrack
 import io.github.xyxio.xplayer.data.db.PlaylistWithCount
 import io.github.xyxio.xplayer.data.prefs.SongDisplaySettings
+import io.github.xyxio.xplayer.data.repo.MediaRepository
 import io.github.xyxio.xplayer.domain.MediaKind
 import io.github.xyxio.xplayer.ui.formatDuration
 import io.github.xyxio.xplayer.ui.formatLabel
@@ -116,11 +119,26 @@ fun LibraryScreen(
     val recentVideos by viewModel.recentVideos.collectAsState()
     val videoTracks by viewModel.tracks.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
+    val trimState by viewModel.trimState.collectAsState()
 
     LaunchedEffect(importState) {
         importState?.let {
             snackbarHostState.showSnackbar(it.summary)
             viewModel.clearImportState()
+        }
+    }
+
+    LaunchedEffect(trimState) {
+        when (val s = trimState) {
+            is MediaRepository.TrimState.Done -> {
+                snackbarHostState.showSnackbar(s.message)
+                viewModel.clearTrimState()
+            }
+            is MediaRepository.TrimState.Failed -> {
+                snackbarHostState.showSnackbar("裁剪失败：${s.message}")
+                viewModel.clearTrimState()
+            }
+            else -> {}
         }
     }
 
@@ -140,6 +158,8 @@ fun LibraryScreen(
     var videoDeleteTarget by remember { mutableStateOf<PlaylistWithCount?>(null) }
     var addVideosTo by remember { mutableStateOf<Long?>(null) }
     var addVideoToPlaylistFor by remember { mutableStateOf<MediaTrack?>(null) }
+    var editTagsTarget by remember { mutableStateOf<MediaTrack?>(null) }
+    var trimTarget by remember { mutableStateOf<MediaTrack?>(null) }
 
     val importPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
@@ -287,6 +307,8 @@ fun LibraryScreen(
                             onPlay = onPlay,
                             onAddToPlaylist = { addToPlaylistFor = it },
                             onDelete = { deleteSongTarget = it },
+                            onEditTags = { editTagsTarget = it },
+                            onTrim = { trimTarget = it },
                         )
                     }
                 }
@@ -414,6 +436,27 @@ fun LibraryScreen(
         )
     }
 
+    editTagsTarget?.let { track ->
+        EditTagsDialog(
+            track = track,
+            onDismiss = { editTagsTarget = null },
+            onConfirm = { title, artist, album ->
+                viewModel.updateTrackTags(track.id, title, artist, album)
+                editTagsTarget = null
+            },
+        )
+    }
+
+    trimTarget?.let { track ->
+        TrimDialog(
+            track = track,
+            trimming = trimState is MediaRepository.TrimState.Running,
+            progress = (trimState as? MediaRepository.TrimState.Running)?.progress ?: 0f,
+            onDismiss = { if (trimState !is MediaRepository.TrimState.Running) trimTarget = null },
+            onConfirm = { startMs, endMs -> viewModel.trimSong(track, startMs, endMs) },
+        )
+    }
+
     // ---------- 视频播放单 / 最近播放 弹窗 ----------
     if (showCreateVideoPlaylist) {
         NameDialog(
@@ -499,6 +542,8 @@ private fun AllSongsTab(
     onPlay: (List<MediaTrack>, Int) -> Unit,
     onAddToPlaylist: (MediaTrack) -> Unit,
     onDelete: (MediaTrack) -> Unit,
+    onEditTags: (MediaTrack) -> Unit = {},
+    onTrim: (MediaTrack) -> Unit = {},
 ) {
     if (tracks.isEmpty()) {
         EmptyHint(
@@ -519,6 +564,8 @@ private fun AllSongsTab(
                         track = track,
                         onAddToPlaylist = { onAddToPlaylist(track) },
                         onDelete = { onDelete(track) },
+                        onEditTags = { onEditTags(track) },
+                        onTrim = { onTrim(track) },
                     )
                 },
             )
@@ -643,6 +690,8 @@ private fun TrackMenu(
     track: MediaTrack,
     onAddToPlaylist: () -> Unit,
     onDelete: () -> Unit,
+    onEditTags: () -> Unit = {},
+    onTrim: () -> Unit = {},
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box {
@@ -659,6 +708,16 @@ private fun TrackMenu(
                 text = { Text("删除歌曲") },
                 leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
                 onClick = { expanded = false; onDelete() },
+            )
+            DropdownMenuItem(
+                text = { Text("编辑标签") },
+                leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                onClick = { expanded = false; onEditTags() },
+            )
+            DropdownMenuItem(
+                text = { Text("裁剪歌曲") },
+                leadingIcon = { Icon(Icons.Default.ContentCut, contentDescription = null) },
+                onClick = { expanded = false; onTrim() },
             )
         }
     }
@@ -854,6 +913,146 @@ private fun DisplayToggleRow(
         }
         Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
     }
+}
+
+/** 编辑歌曲标签：标题（必填）/ 歌手 / 专辑，保存到数据库（列表即时刷新） */
+@Composable
+private fun EditTagsDialog(
+    track: MediaTrack,
+    onDismiss: () -> Unit,
+    onConfirm: (title: String, artist: String?, album: String?) -> Unit,
+) {
+    var title by remember { mutableStateOf(track.title) }
+    var artist by remember { mutableStateOf(track.artist ?: "") }
+    var album by remember { mutableStateOf(track.album ?: "") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("编辑标签") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    singleLine = true,
+                    label = { Text("歌名") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = artist,
+                    onValueChange = { artist = it },
+                    singleLine = true,
+                    label = { Text("歌手") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = album,
+                    onValueChange = { album = it },
+                    singleLine = true,
+                    label = { Text("专辑") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(title, artist, album) },
+                enabled = title.isNotBlank(),
+            ) { Text("保存") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
+
+/**
+ * 裁剪歌曲：输入起止秒（0 – 时长），生成一个新的上传条目（原歌保留）。
+ * 裁剪中显示进度条并禁用按钮。
+ */
+@Composable
+private fun TrimDialog(
+    track: MediaTrack,
+    trimming: Boolean,
+    progress: Float,
+    onDismiss: () -> Unit,
+    onConfirm: (startMs: Long, endMs: Long) -> Unit,
+) {
+    val totalSec = (track.durationMs / 1000).coerceAtLeast(1)
+    var startText by remember { mutableStateOf("0") }
+    var endText by remember { mutableStateOf(totalSec.coerceAtMost(30).toString()) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun validate(): Pair<Long, Long>? {
+        val s = startText.toIntOrNull()?.toLong() ?: run { error = "开始时间需为整数秒"; return null }
+        val e = endText.toIntOrNull()?.toLong() ?: run { error = "结束时间需为整数秒"; return null }
+        if (s < 0 || e <= s || e > totalSec) {
+            error = "需满足 0 ≤ 开始 < 结束 ≤ ${totalSec}s"
+            return null
+        }
+        error = null
+        return s * 1000L to e * 1000L
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!trimming) onDismiss() },
+        title = { Text("裁剪歌曲") },
+        text = {
+            Column {
+                Text(
+                    "「${track.title}」· 时长 ${formatDuration(track.durationMs)}\n选定区间会生成一首新歌（原歌保留）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = startText,
+                        onValueChange = { startText = it.filter { ch -> ch.isDigit() }.take(4) },
+                        singleLine = true,
+                        enabled = !trimming,
+                        label = { Text("开始 (秒)") },
+                        isError = error != null,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = endText,
+                        onValueChange = { endText = it.filter { ch -> ch.isDigit() }.take(4) },
+                        singleLine = true,
+                        enabled = !trimming,
+                        label = { Text("结束 (秒)") },
+                        isError = error != null,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (error != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+                if (trimming) {
+                    Spacer(Modifier.height(10.dp))
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "正在裁剪… ${(progress * 100).toInt()}%",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { validate()?.let { (s, e) -> onConfirm(s, e) } },
+                enabled = !trimming,
+            ) { Text(if (trimming) "裁剪中…" else "开始裁剪") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !trimming) { Text(if (trimming) "请等待" else "取消") }
+        },
+    )
 }
 
 @Composable

@@ -146,6 +146,25 @@ class MusicImporter(
         count
     }
 
+    /**
+     * 把一个本地音频文件（如裁剪产物 WAV）作为新的上传歌曲入库。
+     * 标签用 [displayTitle] 兜底标题；返回新条目。
+     */
+    suspend fun insertFile(file: File, displayTitle: String? = null): MediaTrack = withContext(Dispatchers.IO) {
+        musicDir.mkdirs()
+        val id = (dao.minUploadedId() ?: 0L) - 1
+        val track = readTrack(file, file.name, id, null)
+        val final = if (!displayTitle.isNullOrBlank()) track.copy(title = displayTitle.trim()) else track
+        dao.insertUploaded(final)
+        // 顺便尝试提取内嵌封面（WAV 通常没有，失败忽略）
+        extractCover(file, final.id)?.let { path ->
+            val withCover = final.copy(coverPath = path)
+            dao.insertUploaded(withCover)
+            return@withContext withCover
+        }
+        final
+    }
+
     private fun readTrack(file: File, name: String, id: Long, lyricPath: String?): MediaTrack {
         val base = name.substringBeforeLast('.')
         val ext = name.substringAfterLast('.', "").lowercase()

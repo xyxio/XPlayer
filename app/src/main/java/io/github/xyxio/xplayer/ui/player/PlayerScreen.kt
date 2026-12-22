@@ -62,6 +62,7 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import io.github.xyxio.xplayer.playback.PlayerViewModel
+import io.github.xyxio.xplayer.playback.PlayMode
 import io.github.xyxio.xplayer.playback.TimerUi
 import io.github.xyxio.xplayer.ui.formatDuration
 import java.util.Locale
@@ -88,12 +89,20 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     val speed by viewModel.speed.collectAsStateWithLifecycle()
     val timer by viewModel.timer.collectAsStateWithLifecycle()
-    var showLyrics by remember { mutableStateOf(false) }
+    val playMode by viewModel.playMode.collectAsStateWithLifecycle()
     var showSpeedDialog by remember { mutableStateOf(false) }
     var showTimerDialog by remember { mutableStateOf(false) }
     val lyrics by viewModel.lyrics.collectAsStateWithLifecycle()
     val coverPath by viewModel.coverPath.collectAsStateWithLifecycle()
+    // 歌词默认显示（用户基本不看封面）；封面仅在无歌词时展示
+    var showCover by remember { mutableStateOf(false) }
+    val hasLyrics = lyrics?.isNotEmpty() == true
+    LaunchedEffect(hasLyrics) {
+        showCover = !hasLyrics
+    }
 
+    // 进入播放页必加载一次（同一首歌重复进入时 currentIndex 不变，LaunchedEffect 不会重跑）
+    LaunchedEffect(Unit) { viewModel.loadLyricsFor(ui.currentIndex) }
     LaunchedEffect(ui.currentIndex) { viewModel.loadLyricsFor(ui.currentIndex) }
 
     Column(
@@ -118,15 +127,6 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
                         ),
                     )
                 }
-                if (ui.hasMedia) {
-                    IconButton(onClick = { showLyrics = !showLyrics }) {
-                        Icon(
-                            Icons.Default.Lyrics, "歌词",
-                            tint = if (showLyrics) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
                 Text(
                     if (ui.currentIndex >= 0) "${ui.currentIndex + 1}" else "",
                     style = MaterialTheme.typography.labelLarge,
@@ -134,7 +134,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
             }
         }
 
-        if (showLyrics) {
+        if (!showCover) {
             LyricColumn(
                 lines = lyrics,
                 activeIndex = viewModel.lyricLineIndexAt(ui.positionMs),
@@ -211,13 +211,6 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
 
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = viewModel::toggleShuffle) {
-                Icon(
-                    Icons.Default.Shuffle, "随机",
-                    tint = if (ui.shuffleEnabled) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
             IconButton(onClick = viewModel::prev, modifier = Modifier.size(56.dp)) {
                 Icon(Icons.Default.SkipPrevious, "上一首", modifier = Modifier.size(40.dp))
             }
@@ -238,13 +231,18 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
             IconButton(onClick = viewModel::next, modifier = Modifier.size(56.dp)) {
                 Icon(Icons.Default.SkipNext, "下一首", modifier = Modifier.size(40.dp))
             }
-            IconButton(onClick = viewModel::cycleRepeat) {
+            // 播放模式单按钮：顺序播放 → 随机播放 → 单曲循环 循环切换
+            IconButton(onClick = viewModel::cyclePlayMode, modifier = Modifier.size(56.dp)) {
                 Icon(
-                    if (ui.repeatMode == androidx.media3.common.Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne
-                    else Icons.Default.Repeat,
-                    "循环",
-                    tint = if (ui.repeatMode != androidx.media3.common.Player.REPEAT_MODE_OFF)
-                        MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    when (playMode) {
+                        PlayMode.SHUFFLE -> Icons.Default.Shuffle
+                        PlayMode.REPEAT_ONE -> Icons.Default.RepeatOne
+                        PlayMode.SEQUENTIAL -> Icons.Default.Repeat
+                    },
+                    contentDescription = playMode.label,
+                    tint = if (playMode == PlayMode.SEQUENTIAL) MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(32.dp),
                 )
             }
         }

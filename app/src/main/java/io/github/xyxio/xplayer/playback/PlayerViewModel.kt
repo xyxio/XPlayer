@@ -261,7 +261,8 @@ class PlayerViewModel(private val context: Context, private val repo: MediaRepos
     private val _coverPath = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     val coverPath: StateFlow<String?> = _coverPath
 
-    private var lastLyricTrackId = -1L
+    /** 哨兵值不能取 -1：上传歌曲的 id 恰好从 -1 开始（夜曲=-1），会误判为已加载 */
+    private var lastLyricTrackId = Long.MIN_VALUE
 
     /** 切曲时由 UI 侧 LaunchedEffect 调用 */
     fun loadLyricsFor(index: Int) {
@@ -271,8 +272,9 @@ class PlayerViewModel(private val context: Context, private val repo: MediaRepos
         viewModelScope.launch {
             _lyrics.value = null
             val track = repo.track(trackId)
+            val found = track?.let { lyricFinder.findLyrics(it) }
             _coverPath.value = track?.coverPath?.takeIf { java.io.File(it).isFile }
-            _lyrics.value = if (track != null) lyricFinder.findLyrics(track) ?: emptyList() else emptyList()
+            _lyrics.value = found ?: emptyList()
         }
     }
 
@@ -299,14 +301,39 @@ class PlayerViewModel(private val context: Context, private val repo: MediaRepos
     fun next() = withController { it.seekToNext() }
     fun prev() = withController { it.seekToPrevious() }
     fun seekTo(ms: Long) = withController { it.seekTo(ms) }
-    fun toggleShuffle() = withController { it.shuffleModeEnabled = !it.shuffleModeEnabled }
-    fun cycleRepeat() = withController {
-        it.repeatMode = when (it.repeatMode) {
-            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-            else -> Player.REPEAT_MODE_OFF
+    /**
+     * 播放模式单按钮循环（仿常见播放器）：
+     * 顺序播放（shuffle=off, repeat=ALL）→ 随机播放（shuffle=on, repeat=ALL）→ 单曲循环（shuffle=off, repeat=ONE）→ 顺序
+     */
+    fun cyclePlayMode() = withController {
+        val shuffleOn = it.shuffleModeEnabled
+        val repeat = it.repeatMode
+        when {
+            // 当前：随机 → 单曲循环
+            shuffleOn -> {
+                it.shuffleModeEnabled = false
+                it.repeatMode = Player.REPEAT_MODE_ONE
+            }
+            // 当前：单曲循环 → 顺序播放
+            repeat == Player.REPEAT_MODE_ONE -> {
+                it.repeatMode = Player.REPEAT_MODE_ALL
+            }
+            // 当前：顺序 → 随机
+            else -> {
+                it.shuffleModeEnabled = true
+                it.repeatMode = Player.REPEAT_MODE_ALL
+            }
         }
     }
+
+    /** 当前播放模式枚举（UI 展示用） */
+    val playMode: StateFlow<PlayMode> = ui.map { p ->
+        when {
+            p.shuffleEnabled -> PlayMode.SHUFFLE
+            p.repeatMode == androidx.media3.common.Player.REPEAT_MODE_ONE -> PlayMode.REPEAT_ONE
+            else -> PlayMode.SEQUENTIAL
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(3000), PlayMode.SEQUENTIAL)
     fun stop() = withController { it.stop() }
 
     override fun onCleared() {
@@ -321,9 +348,16 @@ class PlayerViewModel(private val context: Context, private val repo: MediaRepos
         const val MAX_SPEED = 2.0f
         /** APlayer 同款预设档位 */
         val SPEED_PRESETS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
-        /** 定时播放预设分钟数 */
-        val TIMER_PRESETS = listOf(10, 15, 30, 45, 60, 90)
-        private const val KEY_SPEED = "speed"
-        private const val KEY_TIMER_EXIT = "timer_exit_after_finish"
+    /** 定时播放预设分钟数 */
+    val TIMER_PRESETS = listOf(10, 15, 30, 45, 60, 90)
+    private const val KEY_SPEED = "speed"
+    private const val KEY_TIMER_EXIT = "timer_exit_after_finish"
     }
+}
+
+/** 播放模式 */
+enum class PlayMode(val label: String) {
+    SEQUENTIAL("顺序播放"),
+    SHUFFLE("随机播放"),
+    REPEAT_ONE("单曲循环"),
 }
