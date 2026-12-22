@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -506,7 +507,7 @@ private fun AllSongsTab(
         )
         return
     }
-    LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
+    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
         itemsIndexed(tracks, key = { _, t -> t.id }) { i, track ->
             TrackRow(
                 track = track,
@@ -555,7 +556,7 @@ private fun TrackRow(
     val showSub = if (isAudio) display.anySubInfo else true
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
     ) {
         if (index != null) {
             Text(
@@ -563,9 +564,9 @@ private fun TrackRow(
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.End,
-                modifier = Modifier.width(32.dp),
+                modifier = Modifier.widthIn(min = 26.dp),
             )
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
         }
         if (showCover) {
             CoverThumb(track)
@@ -678,7 +679,7 @@ private fun PlaylistListTab(
         )
         return
     }
-    LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
+    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
         items(playlists, key = { it.id }) { pl ->
             var menu by remember { mutableStateOf(false) }
             ListItem(
@@ -748,7 +749,7 @@ private fun PlaylistDetailTab(
                 subtitle = "点右下角按钮，从「全部歌曲」里挑选歌曲加入歌单",
             )
         } else {
-            LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
+            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
                 itemsIndexed(songs, key = { _, t -> t.id }) { i, track ->
                     TrackRow(
                         track = track,
@@ -1084,7 +1085,7 @@ private fun VideoPlaylistDetailTab(
                 subtitle = "点右下角按钮，从手机视频里挑选视频加入播放单",
             )
         } else {
-            LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
+            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
                 itemsIndexed(videos, key = { _, v -> v.id }) { i, video ->
                     TrackRow(
                         track = video,
@@ -1141,7 +1142,7 @@ private fun RecentVideosTab(
                 subtitle = "在播放单里点开一个视频，就会出现在这里",
             )
         } else {
-            LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
+            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
                 itemsIndexed(videos, key = { _, v -> v.id }) { i, video ->
                     TrackRow(
                         track = video,

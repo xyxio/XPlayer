@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1~M18 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回 均装机验证）· 最后更新 2026-12-22
+> 状态：M1~M19 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正 均装机验证）· 最后更新 2026-12-22
 
 ## 1. 目标与边界
 
@@ -112,6 +112,7 @@ LyricEntry (trackId, source, format, data)    ← 缓存歌词
   - 音乐 Tab 左右滑动切换：两个 Tab 页改为 `HorizontalPager`（`rememberPagerState { AUDIO_TABS.size }`），`LaunchedEffect(tab)` 双向同步 `tab ↔ pagerState.currentPage`（点 Tab 跳页、滑动翻页均同步指示条与 FAB）
   - 返回键逐级返回：`LibraryScreen` 内 `BackHandler`（声明在派生状态 `isAudio/inVideoDetail/inRecentVideos` 之后）：歌单详情（`tab==0 && selectedPlaylist!=null`）→ `closePlaylist()`；最近播放页（`inRecentVideos`）→ `closeRecentVideos()`；播放单详情（`inVideoDetail`）→ `closeVideoPlaylist()`；根页无 BackHandler，交给系统（退出应用）
   - `VideoScreen` 改为 `onBackHandled: () -> Boolean` 回调（默认 false）：字幕/倍速面板打开时返回键先关面板；否则交给 `onBackHandled()` 判定媒体库内层级（MainActivity 里按 LibraryViewModel 的视频层级关闭），返回 false 才退出视频页
+- **M19 列表布局修正**：序号列从固定 32dp 改为 `widthIn(min = 26.dp)`、序号与内容间距 12dp→10dp、行左 padding 16dp→8dp（序号贴屏幕左缘）；全部 5 处列表 `LazyColumn` 加 `Modifier.fillMaxSize()`——修正 HorizontalPager 页内 LazyColumn 未填满高度导致内容被垂直居中的问题
 
 ## 8. M7 数据模型补充（私有曲库）
 
