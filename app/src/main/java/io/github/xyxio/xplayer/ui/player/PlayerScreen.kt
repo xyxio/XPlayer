@@ -52,15 +52,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
-import coil3.request.ImageRequest
-import coil3.request.crossfade
 import io.github.xyxio.xplayer.playback.PlayerViewModel
 import io.github.xyxio.xplayer.playback.PlayMode
 import io.github.xyxio.xplayer.playback.TimerUi
@@ -93,13 +88,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
     var showSpeedDialog by remember { mutableStateOf(false) }
     var showTimerDialog by remember { mutableStateOf(false) }
     val lyrics by viewModel.lyrics.collectAsStateWithLifecycle()
-    val coverPath by viewModel.coverPath.collectAsStateWithLifecycle()
-    // 歌词默认显示（用户基本不看封面）；封面仅在无歌词时展示
-    var showCover by remember { mutableStateOf(false) }
     val hasLyrics = lyrics?.isNotEmpty() == true
-    LaunchedEffect(hasLyrics) {
-        showCover = !hasLyrics
-    }
 
     // 进入播放页必加载一次（同一首歌重复进入时 currentIndex 不变，LaunchedEffect 不会重跑）
     LaunchedEffect(Unit) { viewModel.loadLyricsFor(ui.currentIndex) }
@@ -134,7 +123,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
             }
         }
 
-        if (!showCover) {
+        if (hasLyrics) {
             LyricColumn(
                 lines = lyrics,
                 activeIndex = viewModel.lyricLineIndexAt(ui.positionMs),
@@ -142,36 +131,11 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
             )
         } else {
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                if (ui.hasMedia) {
-                    Surface(
-                        modifier = Modifier.size(260.dp).clip(RoundedCornerShape(16.dp)),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            val cp = coverPath
-                            if (cp != null) {
-                                AsyncImage(
-                                    model = ImageRequest.Builder(LocalContext.current)
-                                        .data(java.io.File(cp))
-                                        .crossfade(true)
-                                        .build(),
-                                    contentDescription = "专辑封面",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            } else {
-                                Icon(
-                                    Icons.Default.Album,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(96.dp),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    Text("未在播放", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                Text(
+                    if (ui.hasMedia) "无歌词" else "未在播放",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.titleMedium,
+                )
             }
         }
 
