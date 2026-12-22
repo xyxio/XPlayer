@@ -116,10 +116,6 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
                         ),
                     )
                 }
-                Text(
-                    if (ui.currentIndex >= 0) "${ui.currentIndex + 1}" else "",
-                    style = MaterialTheme.typography.labelLarge,
-                )
             }
         }
 
