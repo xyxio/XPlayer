@@ -65,11 +65,6 @@ class LibraryViewModel(
     private val _kind = MutableStateFlow(MediaKind.AUDIO)
     val kind: StateFlow<MediaKind> = _kind.asStateFlow()
 
-    /** 音乐侧 Tab（0=歌单 1=全部歌曲）。提升到 VM：离开媒体库页（进播放页）再返回时能回到进入前的页 */
-    private val _audioTab = MutableStateFlow(0)
-    val audioTab: StateFlow<Int> = _audioTab.asStateFlow()
-    fun setAudioTab(tab: Int) { _audioTab.value = tab.coerceIn(0, 1) }
-
     fun setKind(kind: MediaKind) {
         _kind.value = kind
         if (kind == MediaKind.VIDEO) {
@@ -84,7 +79,7 @@ class LibraryViewModel(
         .flatMapLatest { if (it == MediaKind.VIDEO) repo.observeTracks(it) else flowOf(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    /** 音乐「全部歌曲」：只显示用户上传的私有曲库 */
+    /** 全部上传歌曲（音乐库），供内部逻辑使用（界面通过歌单展示） */
     val uploadedTracks: StateFlow<List<MediaTrack>> = repo.observeUploaded()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -114,6 +109,11 @@ class LibraryViewModel(
     val videoImportState: StateFlow<io.github.xyxio.xplayer.data.repo.VideoImportResult?> = repo.videoImportState
     fun clearVideoImportState() = repo.clearVideoImportState()
     fun importVideos(uris: List<Uri>, addToVideoPlaylistId: Long? = null) = repo.importVideos(uris, addToVideoPlaylistId)
+    /** 文件夹批量添加：目录里的音频与视频一起加入（可指定加入的歌单/视频播放单） */
+    val folderImportState: StateFlow<io.github.xyxio.xplayer.data.repo.MusicImporter.FolderImportResult?> = repo.folderImportState
+    fun clearFolderImportState() = repo.clearFolderImportState()
+    fun importFolder(treeUri: Uri, addToPlaylistId: Long? = null, addToVideoPlaylistId: Long? = null) =
+        repo.importFolder(treeUri, addToPlaylistId, addToVideoPlaylistId)
     fun deleteUploaded(track: MediaTrack) = repo.deleteUploaded(track)
     val trimState: StateFlow<io.github.xyxio.xplayer.data.repo.MediaRepository.TrimState> = repo.trimState
     fun clearTrimState() = repo.clearTrimState()

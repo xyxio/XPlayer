@@ -64,6 +64,10 @@ interface PlaylistDao {
     @Query("SELECT COUNT(*) FROM playlist_song WHERE playlistId = :playlistId")
     suspend fun songCount(playlistId: Long): Int
 
+    /** 当前已在歌单/播放单内的曲目 id（用于判断「新加入」数量） */
+    @Query("SELECT trackId FROM playlist_song WHERE playlistId = :playlistId")
+    suspend fun trackIds(playlistId: Long): List<Long>
+
     /** 只统计仍存在于 media_track 的曲目（视频被删除后不计入） */
     @Query(
         """

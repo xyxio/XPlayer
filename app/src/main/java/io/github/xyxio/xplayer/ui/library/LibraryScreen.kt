@@ -96,9 +96,6 @@ import io.github.xyxio.xplayer.ui.formatLabel
 import coil3.compose.AsyncImage
 import java.io.File
 
-/** 音乐页两个导航：歌单在左，全部歌曲在右 */
-private val AUDIO_TABS = listOf("歌单", "全部歌曲")
-
 @Composable
 fun LibraryScreen(
     viewModel: LibraryViewModel,
@@ -116,12 +113,7 @@ fun LibraryScreen(
         if (t != null && nowPlaying.hasMedia && nowPlaying.currentTrackId == t.id) onOpenPlayer()
         else onPlay(tracks, index)
     }
-    // Tab 提升到 ViewModel：从播放页返回媒体库时能恢复进入前所在的 Tab（歌单/全部歌曲）
-    val audioTab by viewModel.audioTab.collectAsState()
-    val tab = audioTab
-    fun setTab(i: Int) { viewModel.setAudioTab(i) }
-
-    val uploaded by viewModel.uploadedTracks.collectAsState()
+    // 音乐侧已取消「全部歌曲」Tab：音乐 = 歌单列表 → 歌单详情（与视频播放单结构对称），不再有 Tab 状态
     val playlists by viewModel.playlists.collectAsState()
     val selectedPlaylist by viewModel.selectedPlaylist.collectAsState()
     val playlistSongs by viewModel.playlistSongs.collectAsState()
@@ -139,6 +131,7 @@ fun LibraryScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val trimState by viewModel.trimState.collectAsState()
     val videoImportState by viewModel.videoImportState.collectAsState()
+    val folderImportState by viewModel.folderImportState.collectAsState()
 
     LaunchedEffect(importState) {
         importState?.let {
@@ -151,6 +144,13 @@ fun LibraryScreen(
         videoImportState?.let {
             snackbarHostState.showSnackbar(it.summary)
             viewModel.clearVideoImportState()
+        }
+    }
+
+    LaunchedEffect(folderImportState) {
+        folderImportState?.let {
+            snackbarHostState.showSnackbar(it.summary)
+            viewModel.clearFolderImportState()
         }
     }
 
@@ -187,12 +187,9 @@ fun LibraryScreen(
     var trimTarget by remember { mutableStateOf<MediaTrack?>(null) }
     // 视频行「移出播放单」二次确认目标（视频 + 所属播放单 id）
     var videoRemoveTarget by remember { mutableStateOf<Pair<Long, MediaTrack>?>(null) }
+    // 「添加歌曲 / 添加视频」方式选择弹窗：true = 选文件，false = 选文件夹
+    var showAddMediaDialog by remember { mutableStateOf(false) }
 
-    val importPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenMultipleDocuments(),
-    ) { uris ->
-        if (uris.isNotEmpty()) viewModel.importSongs(uris)
-    }
     // 播放单内部「导入视频并加入播放单」：选完后导入，再把这些视频加入当前播放单
     val videoPickerForPlaylist = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
@@ -205,16 +202,25 @@ fun LibraryScreen(
     ) { uris ->
         if (uris.isNotEmpty()) viewModel.importSongs(uris, addToPlaylistId = selectedPlaylist)
     }
-
     val isAudio = kind == MediaKind.AUDIO
-    val inPlaylistDetail = isAudio && tab == 0 && selectedPlaylist != null
+    // 文件夹选择（系统目录选择器）：目录里的音频与视频一起加入——音乐侧加入当前歌单的歌曲 + 视频库；视频侧加入当前播放单的视频 + 歌曲库
+    val folderPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri ->
+        if (treeUri != null) {
+            if (isAudio) viewModel.importFolder(treeUri, addToPlaylistId = selectedPlaylist)
+            else viewModel.importFolder(treeUri, addToVideoPlaylistId = selectedVideoPlaylist)
+        }
+    }
+
+    val inPlaylistDetail = isAudio && selectedPlaylist != null
     val inVideoDetail = !isAudio && selectedVideoPlaylist != null
     val inRecentVideos = !isAudio && showRecentVideos
     val inVideoRoot = !isAudio && !inVideoDetail && !inRecentVideos
 
     // 返回键逐级返回（媒体库内层级，优先级从高到低）：
-    // 歌单详情 → 歌单列表；最近播放页 → 视频播放单列表 → 视频根页；音乐 Tab 内歌单详情同理
-    androidx.activity.compose.BackHandler(enabled = isAudio && tab == 0 && selectedPlaylist != null) {
+    // 歌单详情 → 歌单列表；最近播放页 → 视频播放单列表 → 视频根页
+    androidx.activity.compose.BackHandler(enabled = isAudio && selectedPlaylist != null) {
         viewModel.closePlaylist()
     }
     androidx.activity.compose.BackHandler(enabled = !isAudio && inRecentVideos) {
@@ -241,19 +247,14 @@ fun LibraryScreen(
         },
         floatingActionButton = {
             when {
-                isAudio && tab == 1 -> ExtendedFloatingActionButton(
-                    onClick = { importPicker.launch(arrayOf("*/*")) },
-                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                    text = { Text("添加歌曲") },
-                )
-                isAudio && tab == 0 && selectedPlaylist == null -> ExtendedFloatingActionButton(
+                isAudio && selectedPlaylist == null -> ExtendedFloatingActionButton(
                     onClick = { showCreatePlaylist = true },
                     icon = { Icon(Icons.Default.Add, contentDescription = null) },
                     text = { Text("新建歌单") },
                 )
-                // 歌单详情内：与「添加歌曲」同款样式，走系统文件管理器选音频（选中后自动加入本歌单）
+                // 歌单详情内：添加歌曲（弹窗选择：选文件 或 选文件夹——文件夹内音频+视频一起添加）
                 inPlaylistDetail -> ExtendedFloatingActionButton(
-                    onClick = { songPickerForPlaylist.launch(arrayOf("*/*")) },
+                    onClick = { showAddMediaDialog = true },
                     icon = { Icon(Icons.Default.Add, contentDescription = null) },
                     text = { Text("添加歌曲") },
                 )
@@ -273,9 +274,9 @@ fun LibraryScreen(
                         text = { Text("新建播放单") },
                     )
                 }
-                // 播放单详情内：与「导入歌曲」同款样式，走系统文件选择器选视频（选中后导入并自动加入本播放单）
+                // 播放单详情内：添加视频（弹窗选择：选文件 或 选文件夹——文件夹内视频+音频一起添加）
                 inVideoDetail -> ExtendedFloatingActionButton(
-                    onClick = { videoPickerForPlaylist.launch(arrayOf("video/*")) },
+                    onClick = { showAddMediaDialog = true },
                     icon = { Icon(Icons.Default.Add, contentDescription = null) },
                     text = { Text("添加视频") },
                 )
@@ -304,56 +305,25 @@ fun LibraryScreen(
                 }
             }
 
-            if (isAudio) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TabRow(selectedTabIndex = tab, modifier = Modifier.weight(1f)) {
-                        AUDIO_TABS.forEachIndexed { i, t ->
-                            Tab(selected = tab == i, onClick = { setTab(i) }, text = { Text(t) })
-                        }
-                    }
-                    IconButton(onClick = { showDisplaySettings = true }) {
-                        Icon(
-                            Icons.Default.Tune,
-                            contentDescription = "歌曲显示设置",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-            // 统一 3 页 Pager：0=歌单 1=全部歌曲 2=视频。
-            // 全部歌曲继续左滑直接进视频页，视频页右滑回音乐；SegmentedButton/TabRow 点击与滑动双向同步
-            val pagerState = androidx.compose.foundation.pager.rememberPagerState { 3 }
-            LaunchedEffect(tab) {
-                // 仅当「用户正在音乐侧」且点的是另一个音乐 Tab 时才跳页；
-                // 从视频页滑回音乐（currentPage==2 或刚切 kind）时不抢回旧的 tab
-                if (pagerState.currentPage != tab && pagerState.currentPage < 2) {
-                    pagerState.scrollToPage(tab)
-                }
-            }
+            // 对称 2 页 Pager：0=音乐（歌单列表→歌单详情） 1=视频（播放单列表→最近播放→播放单详情）。
+            // 音乐页与视频页左右滑动互相切换；SegmentedButton 点击与滑动双向同步
+            val pagerState = androidx.compose.foundation.pager.rememberPagerState { 2 }
             LaunchedEffect(kind) {
-                when {
-                    kind == MediaKind.VIDEO && pagerState.currentPage != 2 -> pagerState.scrollToPage(2)
-                    // 点「音乐」从视频页回音乐侧：回到之前所在的音乐 Tab（如从歌单点视频过去，点音乐就回歌单）。
-                    // 注意：视频页右滑回音乐走的是 currentPage 同步（落在滑到的页面，即全部歌曲），不经过这里。
-                    kind == MediaKind.AUDIO && pagerState.currentPage == 2 -> pagerState.scrollToPage(tab)
-                }
+                val target = if (kind == MediaKind.VIDEO) 1 else 0
+                if (pagerState.currentPage != target) pagerState.scrollToPage(target)
             }
             LaunchedEffect(pagerState.currentPage) {
-                when (val p = pagerState.currentPage) {
-                    0, 1 -> {
-                        if (tab != p) setTab(p)
-                        if (kind != MediaKind.AUDIO) viewModel.setKind(MediaKind.AUDIO)
-                    }
-                    else -> if (kind != MediaKind.VIDEO) viewModel.setKind(MediaKind.VIDEO)
-                }
+                val k = if (pagerState.currentPage == 1) MediaKind.VIDEO else MediaKind.AUDIO
+                if (kind != k) viewModel.setKind(k)
             }
             androidx.compose.foundation.pager.HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxWidth().weight(1f),
-                // 视频播放单详情 / 最近播放页内禁止左滑到音乐页（用户应先用返回键退出子层级）
-                userScrollEnabled = !(kind == MediaKind.VIDEO && (inVideoDetail || inRecentVideos)),
+                // 歌单详情 / 播放单详情 / 最近播放页内禁止左右滑切页（应先用返回键退出子层级），两侧对称
+                userScrollEnabled = !((kind == MediaKind.VIDEO && (inVideoDetail || inRecentVideos)) || (isAudio && inPlaylistDetail)),
             ) { page ->
                 when (page) {
+                    // 音乐页（与视频页对称）：根页 = 歌单列表，进入后 = 歌单详情（歌曲列表）
                     0 -> {
                         val pid = selectedPlaylist
                         if (pid == null) {
@@ -369,6 +339,7 @@ fun LibraryScreen(
                                 name = selectedPlaylistName,
                                 songs = playlistSongs,
                                 display = display,
+                                onOpenDisplaySettings = { showDisplaySettings = true },
                                 onBack = { viewModel.closePlaylist() },
                                 onPlay = audioPlay,
                                 onRemove = { track -> viewModel.removeFromPlaylist(pid, track.id) },
@@ -376,16 +347,6 @@ fun LibraryScreen(
                             )
                         }
                     }
-                    1 -> AllSongsTab(
-                        tracks = uploaded,
-                        display = display,
-                        onPlay = audioPlay,
-                        onAddToPlaylist = { addToPlaylistFor = it },
-                        onDelete = { deleteSongTarget = it },
-                        onEditTags = { editTagsTarget = it },
-                        onTrim = { trimTarget = it },
-                        onReorder = { ids -> viewModel.reorderUploadedSongs(ids) },
-                    )
                     // 视频页：无导航栏，只有「视频播放单」；右下角为最近播放 + 新建播放单
                     else -> when {
                         inRecentVideos -> RecentVideosTab(
@@ -433,6 +394,23 @@ fun LibraryScreen(
             onToggleAll = { viewModel.setVideoDisplayAll(it) },
             onUpdate = { transform -> viewModel.updateVideoDisplay(transform) },
             onDismiss = { showVideoDisplaySettings = false },
+        )
+    }
+
+    // 「添加歌曲 / 添加视频」方式选择：选文件（可多选）或 选文件夹（自动加入文件夹内全部音频+视频）
+    if (showAddMediaDialog) {
+        AddMediaSourceDialog(
+            isAudio = isAudio,
+            onPickFiles = {
+                showAddMediaDialog = false
+                if (isAudio) songPickerForPlaylist.launch(arrayOf("*/*"))
+                else videoPickerForPlaylist.launch(arrayOf("video/*"))
+            },
+            onPickFolder = {
+                showAddMediaDialog = false
+                folderPicker.launch(null)
+            },
+            onDismiss = { showAddMediaDialog = false },
         )
     }
 
@@ -608,59 +586,6 @@ fun LibraryScreen(
                 showCreateVideoPlaylist = true
             },
         )
-    }
-}
-
-// ---------- 全部歌曲 ----------
-@Composable
-private fun AllSongsTab(
-    tracks: List<MediaTrack>,
-    display: SongDisplaySettings,
-    onPlay: (List<MediaTrack>, Int) -> Unit,
-    onAddToPlaylist: (MediaTrack) -> Unit,
-    onDelete: (MediaTrack) -> Unit,
-    onEditTags: (MediaTrack) -> Unit = {},
-    onTrim: (MediaTrack) -> Unit = {},
-    onReorder: (List<Long>) -> Unit = {},
-) {
-    if (tracks.isEmpty()) {
-        EmptyHint(
-            title = "还没有上传歌曲",
-            subtitle = "点右下角「添加歌曲」，从系统文件管理器选音频文件\n可同时选中同名 .lrc 歌词，歌词会自动关联",
-        )
-        return
-    }
-    // 拖拽排序状态：以 id 顺序驱动展示
-    val density = LocalDensity.current
-    val rowHeightPx = with(density) { 76.dp.toPx() }
-    val reorder = rememberReorderState(tracks.map { it.id }, rowHeightPx, onReorder)
-    val byId = tracks.associateBy { it.id }
-    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
-        itemsIndexed(reorder.displayIds, key = { _, id -> id }) { i, id ->
-            val track = byId[id] ?: return@itemsIndexed
-            TrackRow(
-                track = track,
-                display = display,
-                index = i + 1,
-                isDragging = reorder.draggingIndex == i,
-                onClick = { onPlay(tracks, tracks.indexOf(track)) },
-                trailing = {
-                    TrackMenu(
-                        track = track,
-                        onAddToPlaylist = { onAddToPlaylist(track) },
-                        onDelete = { onDelete(track) },
-                        onEditTags = { onEditTags(track) },
-                        onTrim = { onTrim(track) },
-                    )
-                    DragHandle(
-                        onDragStart = { reorder.onDragStart(i) },
-                        onDrag = { dy -> reorder.onDrag(dy) },
-                        onDragEnd = { reorder.onDragEnd() },
-                    )
-                },
-            )
-            if (i < reorder.displayIds.lastIndex) RowSeparator()
-        }
     }
 }
 
@@ -922,6 +847,7 @@ private fun PlaylistDetailTab(
     name: String,
     songs: List<MediaTrack>,
     display: SongDisplaySettings,
+    onOpenDisplaySettings: () -> Unit = {},
     onBack: () -> Unit,
     onPlay: (List<MediaTrack>, Int) -> Unit,
     onRemove: (MediaTrack) -> Unit,
@@ -948,12 +874,20 @@ private fun PlaylistDetailTab(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            // 歌曲显示设置入口（与视频播放单详情同款 Tune 图标，位置对称）
+            IconButton(onClick = onOpenDisplaySettings) {
+                Icon(
+                    Icons.Default.Tune,
+                    contentDescription = "歌曲显示设置",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         HorizontalDivider()
         if (songs.isEmpty()) {
             EmptyHint(
                 title = "歌单还是空的",
-                subtitle = "点右下角按钮，从「全部歌曲」里挑选歌曲加入歌单",
+                subtitle = "点右下角「添加歌曲」：可多选系统文件管理器里的音频文件，\n也可选择一个文件夹，把其中的歌曲与视频一起加进来",
             )
         } else {
             val density = LocalDensity.current
@@ -1261,6 +1195,40 @@ private fun TrimDialog(
         dismissButton = {
             TextButton(onClick = onDismiss, enabled = !trimming) { Text(if (trimming) "请等待" else "取消") }
         },
+    )
+}
+
+@Composable
+private fun AddMediaSourceDialog(
+    isAudio: Boolean,
+    onPickFiles: () -> Unit,
+    onPickFolder: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val noun = if (isAudio) "歌曲" else "视频"
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("添加$noun") },
+        text = {
+            Column {
+                ListItem(
+                    headlineContent = { Text("选择文件") },
+                    supportingContent = {
+                        Text(if (isAudio) "从系统文件管理器多选音频文件（可顺带选 .lrc 歌词）" else "从系统文件管理器多选视频文件")
+                    },
+                    leadingContent = { Icon(Icons.Default.Add, contentDescription = null) },
+                    modifier = Modifier.clickable(onClick = onPickFiles),
+                )
+                ListItem(
+                    headlineContent = { Text("选择文件夹") },
+                    supportingContent = { Text("把文件夹（含子文件夹）里的音频和视频一起添加进来") },
+                    leadingContent = { Icon(Icons.Default.Folder, contentDescription = null) },
+                    modifier = Modifier.clickable(onClick = onPickFolder),
+                )
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
 }
 

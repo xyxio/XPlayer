@@ -68,7 +68,7 @@ class MediaRepository private constructor(private val context: Context) {
                     val ids = importer.importedSongIds.toList()
                     if (ids.isNotEmpty()) {
                         playlistDao.append(addToPlaylistId, ids, System.currentTimeMillis())
-                        _importState.value = ImportResult(result.imported, result.skipped, result.lyrics)
+                        _importState.value = ImportResult(result.imported, result.skipped, result.lyrics, addedToPlaylist = ids.size)
                     } else {
                         _importState.value = ImportResult(result.imported, result.skipped, result.lyrics)
                     }
@@ -109,6 +109,40 @@ class MediaRepository private constructor(private val context: Context) {
                 _videoImportState.value = result
             } catch (e: Exception) {
                 _videoImportState.value = VideoImportResult(0, uris.size)
+            }
+        }
+    }
+
+    // ---------- 文件夹批量添加（音频 + 视频同时加入） ----------
+    private val _folderImportState = MutableStateFlow<MusicImporter.FolderImportResult?>(null)
+    val folderImportState: StateFlow<MusicImporter.FolderImportResult?> = _folderImportState.asStateFlow()
+
+    fun clearFolderImportState() { _folderImportState.value = null }
+
+    /**
+     * 添加文件夹：选中系统文件管理器中的一个目录，把其中的音频与视频一起加入。
+     * [addToPlaylistId] 非空（在歌单详情内添加）→ 本次加入的歌曲自动加入该歌单；
+     * [addToVideoPlaylistId] 非空（在视频播放单详情内添加）→ 本次加入的视频自动加入该播放单。
+     */
+    fun importFolder(treeUri: Uri, addToPlaylistId: Long? = null, addToVideoPlaylistId: Long? = null) {
+        scope.launch {
+            try {
+                val result = importer.importFolder(treeUri, addToPlaylistId, addToVideoPlaylistId)
+                var addedSongs = 0
+                var addedVideos = 0
+                if (addToPlaylistId != null && result.songIds.isNotEmpty()) {
+                    val existing = playlistDao.trackIds(addToPlaylistId).toSet()
+                    addedSongs = result.songIds.count { it !in existing }
+                    if (addedSongs > 0) playlistDao.append(addToPlaylistId, result.songIds, System.currentTimeMillis())
+                }
+                if (addToVideoPlaylistId != null && result.videoIds.isNotEmpty()) {
+                    val existing = playlistDao.trackIds(addToVideoPlaylistId).toSet()
+                    addedVideos = result.videoIds.count { it !in existing }
+                    if (addedVideos > 0) playlistDao.append(addToVideoPlaylistId, result.videoIds, System.currentTimeMillis())
+                }
+                _folderImportState.value = result.copy(addedSongsToPlaylist = addedSongs, addedVideosToPlaylist = addedVideos)
+            } catch (e: Exception) {
+                _folderImportState.value = MusicImporter.FolderImportResult()
             }
         }
     }

@@ -6,6 +6,7 @@ import android.database.Cursor
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import io.github.xyxio.xplayer.data.db.MediaTrack
 import io.github.xyxio.xplayer.data.db.MediaTrackDao
@@ -14,12 +15,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-data class ImportResult(val imported: Int, val skipped: Int, val lyrics: Int) {
+data class ImportResult(val imported: Int, val skipped: Int, val lyrics: Int, val addedToPlaylist: Int = 0) {
     val summary: String
         get() = buildString {
-            append(if (imported > 0) "已添加 $imported 首" else "没有添加新歌曲")
-            if (lyrics > 0) append("，附带歌词 $lyrics 份")
-            if (skipped > 0) append("，跳过 $skipped 个")
+            if (addedToPlaylist > 0) {
+                append("已加入 $addedToPlaylist 首到歌单")
+                if (lyrics > 0) append("，附带歌词 $lyrics 份")
+            } else {
+                append(if (imported > 0) "已添加 $imported 首" else "没有添加新歌曲")
+                if (lyrics > 0) append("，附带歌词 $lyrics 份")
+                if (skipped > 0) append("，跳过 $skipped 个")
+            }
         }
 }
 
@@ -220,6 +226,8 @@ class MusicImporter(
                 }
                 consumedLyrics += baseKey
                 skipped++
+                // 命中的已有条目也记入 id 列表：在歌单内添加时要把它们加入歌单（库内不重复）
+                newIds += existing.id
                 continue
             }
             val id = nextId--
@@ -441,6 +449,126 @@ class MusicImporter(
 
     private fun sanitize(name: String): String =
         name.replace('/', '_').replace('\\', '_').trim().trimStart('.')
+
+    /**
+     * 递归遍历 SAF 目录树（OpenDocumentTree 选中的文件夹），返回其中所有文件 (uri, 文件名)。
+     * 兼容第三方 DocumentProvider（启用 DocumentsContract 的树查询）；遍历失败时返回空列表。
+     */
+    private fun collectTreeFiles(treeUri: Uri): List<Pair<Uri, String>> {
+        val out = mutableListOf<Pair<Uri, String>>()
+        val visited = mutableSetOf<String>()
+        fun walk(parentDocId: String) {
+            if (!visited.add(parentDocId)) return // 防环
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+            runCatching {
+                resolver.query(
+                    childrenUri,
+                    arrayOf(
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    ),
+                    null, null, null,
+                )?.use { c ->
+                    while (c.moveToNext()) {
+                        val docId = c.getString(0) ?: continue
+                        val name = c.getString(1) ?: continue
+                        val mime = c.getString(2) ?: ""
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            walk(docId)
+                        } else {
+                            val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                            out += uri to name
+                        }
+                    }
+                }
+            }
+        }
+        runCatching {
+            val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            walk(rootDocId)
+        }
+        return out
+    }
+
+    /**
+     * 添加文件夹：把目录（含子目录）下的音频与视频一起加入（音频 → 歌曲库，视频 → 视频库）。
+     * 直接引用原文件（contentUri），同名/同 URI 自动去重；返回本次加入的歌曲/视频数量与 id。
+     */
+    suspend fun importFolder(treeUri: Uri, addToPlaylistId: Long? = null, addToVideoPlaylistId: Long? = null): FolderImportResult =
+        withContext(Dispatchers.IO) {
+            // 持久化目录树授权（目录下文档 uri 继承该授权）
+            runCatching {
+                resolver.takePersistableUriPermission(treeUri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val files = collectTreeFiles(treeUri)
+            val audio = mutableListOf<Uri>()
+            val videos = mutableListOf<Uri>()
+            val lyrics = mutableListOf<Uri>()
+            for ((uri, name) in files) {
+                when (name.substringAfterLast('.', "").lowercase()) {
+                    in AUDIO_EXTS -> audio += uri
+                    in VIDEO_EXTS -> videos += uri
+                    "lrc" -> lyrics += uri
+                }
+            }
+            // 先添加歌曲（含 .lrc 歌词），再添加视频
+            val songRes = if (audio.isNotEmpty() || lyrics.isNotEmpty()) import(audio + lyrics) else ImportResult(0, 0, 0)
+            val songIds = importedSongIds.toList()
+            val videoRes = if (videos.isNotEmpty()) importVideos(videos) else VideoImportResult(0, 0)
+            val videoIds = importedIds.toList()
+            FolderImportResult(
+                songsFound = audio.size,
+                videosFound = videos.size,
+                songsAdded = songRes.imported,
+                videosAdded = videoRes.imported,
+                lyrics = songRes.lyrics,
+                skipped = songRes.skipped + videoRes.skipped,
+                songIds = songIds,
+                videoIds = videoIds,
+            )
+        }
+
+    /** 文件夹导入结果 */
+    data class FolderImportResult(
+        /** 文件夹里识别到的音频/视频文件总数（按扩展名） */
+        val songsFound: Int = 0,
+        val videosFound: Int = 0,
+        /** 新入库的条目数（已在库里的同文件不重复入库） */
+        val songsAdded: Int = 0,
+        val videosAdded: Int = 0,
+        val lyrics: Int = 0,
+        val skipped: Int = 0,
+        /** 本次命中的条目 id（新增 + 复用已有），供加入歌单/播放单 */
+        val songIds: List<Long> = emptyList(),
+        val videoIds: List<Long> = emptyList(),
+        /** 实际新加入当前歌单/播放单的条目数（由 Repository 填充） */
+        val addedSongsToPlaylist: Int = 0,
+        val addedVideosToPlaylist: Int = 0,
+    ) {
+        val summary: String
+            get() = buildString {
+                if (songsAdded > 0) append("已添加 $songsAdded 首歌曲")
+                if (videosAdded > 0) {
+                    if (isNotEmpty()) append("、")
+                    append("$videosAdded 个视频")
+                }
+                if (addedSongsToPlaylist > 0) {
+                    if (isNotEmpty()) append("；")
+                    append("已加入歌单 $addedSongsToPlaylist 首")
+                }
+                if (addedVideosToPlaylist > 0) {
+                    if (isNotEmpty()) append("；")
+                    append("已加入播放单 $addedVideosToPlaylist 个")
+                }
+                if (isEmpty()) {
+                    append(
+                        if (songsFound + videosFound > 0) "文件夹里的内容都已在库中"
+                        else "文件夹里没有可添加的音频或视频"
+                    )
+                }
+            }
+    }
 
     private fun copyTo(uri: Uri, target: File): Boolean = runCatching {
         val input = resolver.openInputStream(uri) ?: return false
