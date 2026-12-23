@@ -188,12 +188,6 @@ fun LibraryScreen(
     ) { uris ->
         if (uris.isNotEmpty()) viewModel.importSongs(uris)
     }
-    // 视频导入：系统文件选择器挑视频（video/*），支持多选
-    val videoPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenMultipleDocuments(),
-    ) { uris ->
-        if (uris.isNotEmpty()) viewModel.importVideos(uris)
-    }
     // 播放单内部「导入视频并加入播放单」：选完后导入，再把这些视频加入当前播放单
     val videoPickerForPlaylist = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
@@ -267,12 +261,6 @@ fun LibraryScreen(
                     ) {
                         Icon(Icons.Default.History, contentDescription = "最近播放")
                     }
-                    Spacer(Modifier.height(12.dp))
-                    ExtendedFloatingActionButton(
-                        onClick = { videoPicker.launch(arrayOf("video/*")) },
-                        icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                        text = { Text("添加视频") },
-                    )
                     Spacer(Modifier.height(12.dp))
                     ExtendedFloatingActionButton(
                         onClick = { showCreateVideoPlaylist = true },
@@ -1314,7 +1302,7 @@ private fun VideoPlaylistListTab(
     if (playlists.isEmpty()) {
         EmptyHint(
             title = "还没有视频播放单",
-            subtitle = "点右下角「添加视频」从系统文件管理器选视频，或点「新建播放单」整理成播放单\n也可以点右下角的历史按钮查看最近播放",
+            subtitle = "点右下角「新建播放单」创建播放单，进入播放单后用「添加视频」从系统文件管理器选视频\n也可以点右下角的历史按钮查看最近播放",
         )
         return
     }
