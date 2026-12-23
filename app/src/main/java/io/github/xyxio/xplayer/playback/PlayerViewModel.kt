@@ -45,6 +45,8 @@ data class PlaybackUi(
     val durationMs: Long = 0,
     val positionMs: Long = 0,
     val currentIndex: Int = -1,
+    /** 当前播放曲目的 track id（用于媒体库高亮 / 点击正在播放的歌曲条目进入详情） */
+    val currentTrackId: Long = -1L,
     val shuffleEnabled: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
 )
@@ -210,6 +212,7 @@ class PlayerViewModel(private val context: Context, private val repo: MediaRepos
                 durationMs = if (p.duration > 0) p.duration else 0,
                 positionMs = p.currentPosition.coerceAtLeast(0),
                 currentIndex = p.currentMediaItemIndex,
+                currentTrackId = p.currentMediaItem?.mediaId?.toLongOrNull() ?: -1L,
                 shuffleEnabled = p.shuffleModeEnabled,
                 repeatMode = p.repeatMode,
             )

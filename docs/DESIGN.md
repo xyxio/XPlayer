@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1~M28 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件 均装机验证）· 最后更新 2026-12-23
+> 状态：M1~M29 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条 均装机验证）· 最后更新 2026-12-23
 
 ## 1. 目标与边界
 
@@ -162,3 +162,8 @@ MediaTrack.coverPath  String?  // 内嵌封面缓存绝对路径（filesDir/cove
   - 入口：全部歌曲页 FAB「添加歌曲」、视频根页 FAB「添加视频」、歌单详情 FAB 改为 `ExtendedFloatingActionButton("添加歌曲")`（原为列表勾选的 `AddSongsDialog`，已移除）、播放单详情 FAB「添加视频」；均走系统文件管理器 `OpenMultipleDocuments`（音频 `*/*`，视频 `video/*`）；歌单详情选中的音频经 `viewModel.importSongs(uris, addToPlaylistId)` 添加后自动 `playlistDao.append`；`MusicImporter.importedSongIds` / `importedIds` 记录新增或复用条目 id
   - 引用而非复制：`MediaTrack` 新增 `contentUri: String?`（Room v6，`MIGRATION_5_6`）；`MusicImporter.import / importVideos` 只读 `OpenableColumns`、`MediaMetadataRetriever.setDataSource(context, uri)` 获取元数据，条目 `contentUri=filePath=uri.toString()`（uploaded=true, id 负数），不再复制媒体文件；`.lrc` 歌词仍复制到私有 lyrics 目录，内嵌封面仍缓存小图 `files/covers/<id>.img`；添加时 `takePersistableUriPermission(READ)` 持久化 SAF 授权（否则进程重启后读取 SecurityException）；按 `contentUri` 或 `displayName` 去重（扫描库已有条目复用其 id）
   - 播放与删除：`PlayerViewModel` 音频、`VideoPlayerViewModel.loadCurrent/generateSubtitles` 视频优先用 `contentUri`；`uriToMpvPath` 只走 `openFileDescriptor → fd://N`（不再先解析真实路径：SAF 选中的 Alarms/MyVids 等非媒体目录文件无 READ_MEDIA_* 直接路径读权限会黑屏），并包 `runCatching` 不再崩溃；`deleteUploaded` 仅当 `filePath` 位于 `filesDir/` 下（旧版副本/裁剪产物）时删除文件，引用原文件不删
+- **M29 底部迷你播放条**：
+  - `PlaybackUi` 新增 `currentTrackId`（从 MediaItem.mediaId 解析），用于判断点击的是否为正在播放的歌曲
+  - `MainActivity`：音频条目 `onPlay` 仅 `playerVm.playQueue(tracks, index)`，不再置 `showPlayer = true`；`LibraryScreen` 新增 `playerVm: PlayerViewModel?` 参数
+  - `MiniPlayerBar.kt`（新文件）：`Scaffold.bottomBar` 在 `isAudio && nowPlaying.hasMedia` 时显示迷你横幅——左侧 56dp 圆形封面（无封面显示音符图标）+ 歌名/歌手，右侧 44dp 圆形描边播放/暂停按钮 + 下一首按钮；手势区（封面+文字）用 `awaitEachGesture + awaitFirstDown(requireUnconsumed=false)` 单手势检测器：松手时 `totalDy >= 24dp 且纵向为主`（下滑）或位移 `< 24px`（点击）→ `onOpenDetail()`；右侧按钮各自 `clickable` 互不干扰
+  - 进入详情三方式：点横幅 / 下滑横幅 / `audioPlay` 判断 `nowPlaying.currentTrackId == track.id && hasMedia` → `onOpenPlayer()`

@@ -110,6 +110,9 @@ fun XPlayerApp() {
     } else {
         LibraryScreen(
             viewModel = libraryVm,
+            // 迷你播放条：点歌曲先在底部横幅播放，不进详情页；详情页通过点横幅/下滑横幅/再点正在播放的歌曲进入
+            playerVm = playerVm,
+            onOpenPlayer = { showPlayer = true },
             onPlay = { tracks, index ->
                 if (tracks.getOrNull(index)?.kind == MediaKind.VIDEO.value) {
                     // 记录最近播放（驱动「最近播放」列表）
@@ -117,8 +120,8 @@ fun XPlayerApp() {
                     videoVm.play(tracks, index)
                     showVideo = true
                 } else {
+                    // 音频：仅在底部迷你横幅开始播放，不进入歌曲详情页
                     playerVm.playQueue(tracks, index)
-                    showPlayer = true
                 }
             },
         )

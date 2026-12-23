@@ -88,6 +88,8 @@ import io.github.xyxio.xplayer.data.db.PlaylistWithCount
 import io.github.xyxio.xplayer.data.prefs.SongDisplaySettings
 import io.github.xyxio.xplayer.data.repo.MediaRepository
 import io.github.xyxio.xplayer.domain.MediaKind
+import io.github.xyxio.xplayer.playback.PlaybackUi
+import io.github.xyxio.xplayer.playback.PlayerViewModel
 import io.github.xyxio.xplayer.ui.formatDuration
 import io.github.xyxio.xplayer.ui.formatLabel
 import coil3.compose.AsyncImage
@@ -101,8 +103,18 @@ fun LibraryScreen(
     viewModel: LibraryViewModel,
     onPlay: (List<MediaTrack>, Int) -> Unit = { _, _ -> },
     onOpenPlayer: () -> Unit = {},
+    playerVm: PlayerViewModel? = null,
 ) {
     val kind by viewModel.kind.collectAsState()
+    // 迷你播放条状态：当前播放（音频）与封面
+    val nowPlaying by (playerVm?.ui?.collectAsState() ?: remember { androidx.compose.runtime.mutableStateOf(PlaybackUi()) })
+    val miniCoverPath by (playerVm?.coverPath?.collectAsState() ?: remember { androidx.compose.runtime.mutableStateOf<String?>(null) })
+    // 歌曲行点击：若点的正是当前正在播放的歌曲 → 进入歌曲详情页；否则在底部迷你播放条开始播放
+    val audioPlay: (List<MediaTrack>, Int) -> Unit = { tracks, index ->
+        val t = tracks.getOrNull(index)
+        if (t != null && nowPlaying.hasMedia && nowPlaying.currentTrackId == t.id) onOpenPlayer()
+        else onPlay(tracks, index)
+    }
     // Tab 提升到 ViewModel：从播放页返回媒体库时能恢复进入前所在的 Tab（歌单/全部歌曲）
     val audioTab by viewModel.audioTab.collectAsState()
     val tab = audioTab
@@ -216,6 +228,18 @@ fun LibraryScreen(
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        // 底部迷你播放条：仅音乐侧且已有正在播放的歌曲时显示（点歌曲后在横幅里播放，而不是直接进详情页）
+        bottomBar = {
+            if (isAudio && nowPlaying.hasMedia && playerVm != null) {
+                MiniPlayerBar(
+                    ui = nowPlaying,
+                    coverPath = miniCoverPath,
+                    onOpenDetail = onOpenPlayer,
+                    onTogglePlay = { playerVm.playPause() },
+                    onNext = { playerVm.next() },
+                )
+            }
+        },
         floatingActionButton = {
             when {
                 isAudio && tab == 1 -> ExtendedFloatingActionButton(
@@ -355,7 +379,7 @@ fun LibraryScreen(
                                 songs = playlistSongs,
                                 display = display,
                                 onBack = { viewModel.closePlaylist() },
-                                onPlay = onPlay,
+                                onPlay = audioPlay,
                                 onRemove = { track -> viewModel.removeFromPlaylist(pid, track.id) },
                                 onReorder = { ids -> viewModel.reorderPlaylistSongs(pid, ids) },
                             )
@@ -364,7 +388,7 @@ fun LibraryScreen(
                     1 -> AllSongsTab(
                         tracks = uploaded,
                         display = display,
-                        onPlay = onPlay,
+                        onPlay = audioPlay,
                         onAddToPlaylist = { addToPlaylistFor = it },
                         onDelete = { deleteSongTarget = it },
                         onEditTags = { editTagsTarget = it },
