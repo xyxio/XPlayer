@@ -23,10 +23,13 @@ class LyricFinder(private val context: Context) {
             }
         }
         val dirPath = track.parentPath ?: ""
-        // 同名匹配基准：取歌曲文件名去扩展名（此前误取了目录名，导致同目录 lrc 永远匹配不上）
-        val base = track.filePath?.substringAfterLast('/')
-            ?.substringBeforeLast('.')?.trim()
-            ?.takeIf { it.isNotEmpty() } ?: track.title
+        // 同名匹配基准：优先 displayName（引用原文件的条目 filePath 是 content:// URI），
+        // 其次取歌曲文件名去扩展名（此前误取了目录名，导致同目录 lrc 永远匹配不上）
+        val base = track.displayName?.substringBeforeLast('.')?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: track.filePath?.substringAfterLast('/')
+                ?.substringBeforeLast('.')?.trim()
+                ?.takeIf { it.isNotEmpty() } ?: track.title
         val candidates = listOf(
             "$base.lrc",
             "${track.title}.lrc",

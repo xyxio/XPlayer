@@ -224,6 +224,8 @@ class PlayerViewModel(private val context: Context, private val repo: MediaRepos
                 .setMediaId(t.id.toString())
                 .setUri(
                     when {
+                        // 直接引用原文件的添加条目：用保存的 content:// URI 播放
+                        !t.contentUri.isNullOrEmpty() -> android.net.Uri.parse(t.contentUri)
                         t.uploaded && t.filePath != null -> android.net.Uri.fromFile(java.io.File(t.filePath))
                         t.kind == MediaKind.AUDIO.value -> MediaScanner.audioUri(t.id)
                         else -> MediaScanner.videoUri(t.id)

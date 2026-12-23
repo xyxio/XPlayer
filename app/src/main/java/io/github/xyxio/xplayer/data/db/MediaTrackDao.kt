@@ -33,6 +33,10 @@ interface MediaTrackDao {
     @Query("SELECT * FROM media_track WHERE displayName = :name AND kind = :kind LIMIT 1")
     suspend fun findByDisplayName(name: String, kind: Int): MediaTrack?
 
+    /** 按引用 URI 查已有条目（添加去重） */
+    @Query("SELECT * FROM media_track WHERE contentUri = :uri LIMIT 1")
+    suspend fun findByContentUri(uri: String): MediaTrack?
+
     @Query("SELECT * FROM media_track WHERE uploaded = 1")
     suspend fun uploadedAll(): List<MediaTrack>
 

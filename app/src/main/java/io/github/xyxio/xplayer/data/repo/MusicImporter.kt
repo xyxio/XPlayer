@@ -2,6 +2,7 @@ package io.github.xyxio.xplayer.data.repo
 
 import android.content.ContentResolver
 import android.content.Context
+import android.database.Cursor
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -16,7 +17,7 @@ import java.io.File
 data class ImportResult(val imported: Int, val skipped: Int, val lyrics: Int) {
     val summary: String
         get() = buildString {
-            append(if (imported > 0) "已导入 $imported 首" else "没有导入新歌曲")
+            append(if (imported > 0) "已添加 $imported 首" else "没有添加新歌曲")
             if (lyrics > 0) append("，附带歌词 $lyrics 份")
             if (skipped > 0) append("，跳过 $skipped 个")
         }
@@ -32,10 +33,10 @@ data class VideoImportResult(val imported: Int, val skipped: Int, val addedToPla
             if (addedToPlaylist > 0) {
                 append("已加入 $addedToPlaylist 个视频到播放单")
             } else if (imported > 0) {
-                append("已导入 $imported 个视频")
+                append("已添加 $imported 个视频")
                 if (skipped > 0) append("，跳过 $skipped 个")
             } else {
-                append("没有导入新视频")
+                append("没有添加新视频")
             }
         }
 }
@@ -55,12 +56,16 @@ class MusicImporter(
     private val coversDir = File(context.filesDir, "covers")
     private val videosDir = File(context.filesDir, "videos")
 
+    /** 最近一次 [importVideos] 命中的条目 id（新添加的 + 库里已存在的同名/同 URI 条目），供调用方加入播放单 */
+    val importedIds = mutableListOf<Long>()
+    /** 最近一次 [import] 新添加的歌曲 id，供「歌单内添加歌曲→自动加入歌单」使用 */
+    val importedSongIds = mutableListOf<Long>()
+
     /**
-     * 导入视频：把系统文件选择器选中的视频复制进私有目录 filesDir/videos 并入库
-     * （kind=2 VIDEO, uploaded=true），返回导入/跳过数量。
+     * 添加视频：直接引用系统文件选择器选中的手机原文件（不复制进应用私有目录）。
+     * 入库 kind=VIDEO, uploaded=true，contentUri 存引用 URI；同 URI/同名已存在则跳过并复用条目 id。
      */
     suspend fun importVideos(uris: List<Uri>): VideoImportResult = withContext(Dispatchers.IO) {
-        videosDir.mkdirs()
         var imported = 0
         var skipped = 0
         var nextId = (dao.minUploadedId() ?: 0L) - 1
@@ -70,26 +75,20 @@ class MusicImporter(
             if (name.isNullOrBlank()) { skipped++; continue }
             val ext = name.substringAfterLast('.', "").lowercase()
             if (ext !in VIDEO_EXTS) { skipped++; continue }
-            // 同名视频已存在（无论扫描来的还是之前导入的）：不重复入库，但记下条目 id，
-            // 供「导入并加入播放单」场景复用已有条目（避免列表里出现重复条目）
-            dao.findByDisplayName(name, MediaKind.VIDEO.value)?.let { existing ->
+            val uriStr = uri.toString()
+            persistReadPermission(uri)
+            // 同 URI 或同名视频已存在：不重复入库，但记下条目 id 供「加入播放单」复用
+            val existing = dao.findByContentUri(uriStr) ?: dao.findByDisplayName(name, MediaKind.VIDEO.value)
+            if (existing != null) {
                 skipped++
                 importedIds += existing.id
                 continue
             }
-            val target = File(videosDir, name)
-            if (!copyTo(uri, target)) { skipped++; continue }
+            val meta = readUriMeta(uri)
             val id = nextId--
-            var duration = 0L
-            val mmr = MediaMetadataRetriever()
-            try {
-                mmr.setDataSource(target.absolutePath)
-                duration = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-            } catch (_: Exception) {
-            } finally {
-                runCatching { mmr.release() }
-            }
-            val title = mmrTitle(target) ?: name.substringBeforeLast('.').ifBlank { name }
+            val title = meta.title ?: name.substringBeforeLast('.').ifBlank { name }
+            val duration = meta.durationMs
+            val size = meta.size
             dao.insertUploaded(
                 MediaTrack(
                     id = id,
@@ -99,19 +98,20 @@ class MusicImporter(
                     album = null,
                     albumArtist = null,
                     durationMs = duration,
-                    bitrate = if (duration > 0) (target.length() * 8 / duration).toInt() else 0,
-                    size = target.length(),
+                    bitrate = if (duration > 0) (size * 8 / duration).toInt() else 0,
+                    size = size,
                     year = 0,
                     genre = null,
                     trackNumber = 0,
                     discNumber = 0,
                     mimeType = MIME_BY_EXT[ext] ?: "video/$ext",
-                    filePath = target.absolutePath,
-                    parentPath = videosDir.absolutePath,
+                    filePath = uriStr,
+                    parentPath = null,
                     displayName = name,
-                    dateModified = target.lastModified() / 1000,
+                    dateModified = System.currentTimeMillis() / 1000,
                     dateAdded = System.currentTimeMillis(),
                     uploaded = true,
+                    contentUri = uriStr,
                 )
             )
             imported++
@@ -120,22 +120,64 @@ class MusicImporter(
         VideoImportResult(imported, skipped)
     }
 
-    /** 上一次 importVideos 新入库的条目 id（供调用方加入播放单） */
-    val importedIds = mutableListOf<Long>()
-
-    /** 读视频容器的标题元数据（没有就返回 null） */
-    private fun mmrTitle(file: File): String? {
+    /** 读取 content:// URI 的元数据（时长/大小/标题/标签），失败返回空值不阻断 */
+    private fun readUriMeta(uri: Uri): UriMeta {
+        var title: String? = null
+        var artist: String? = null
+        var album: String? = null
+        var duration = 0L
+        var bitrate = 0
+        var year = 0
+        var size = -1L
+        runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c: Cursor ->
+                if (c.moveToFirst()) size = c.getLong(0)
+            }
+        }
         val mmr = MediaMetadataRetriever()
-        return try {
-            mmr.setDataSource(file.absolutePath)
-            mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.trim()?.takeIf { it.isNotEmpty() }
-        } catch (_: Exception) { null } finally { runCatching { mmr.release() } }
+        try {
+            mmr.setDataSource(context, uri)
+            title = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.trim()?.takeIf { it.isNotEmpty() }
+            artist = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)?.trim()
+                ?.takeIf { it.isNotEmpty() && it != "<unknown>" }
+            album = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)?.trim()
+                ?.takeIf { it.isNotEmpty() && it != "<unknown>" }
+            duration = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                bitrate = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull() ?: 0
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                year = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)?.toIntOrNull() ?: 0
+            }
+        } catch (_: Exception) {
+        } finally {
+            runCatching { mmr.release() }
+        }
+        if (size < 0) {
+            size = runCatching {
+                resolver.openAssetFileDescriptor(uri, "r")?.use { it.length }.takeIf { it != null && it >= 0L }
+            }.getOrNull() ?: 0L
+        }
+        if (bitrate <= 0 && duration > 0 && size > 0) bitrate = (size * 8 / duration).toInt()
+        return UriMeta(title, artist, album, duration, bitrate, year, size)
     }
 
+    private data class UriMeta(
+        val title: String?,
+        val artist: String?,
+        val album: String?,
+        val durationMs: Long,
+        val bitrate: Int,
+        val year: Int,
+        val size: Long,
+    )
+
+    /**
+     * 添加歌曲：直接引用系统文件选择器选中的手机原文件（不复制音频）；
+     * 附带选中的 .lrc 歌词仍会复制到应用私有歌词目录（纯文本、体积小）以便关联解析。
+     */
     suspend fun import(uris: List<Uri>): ImportResult = withContext(Dispatchers.IO) {
-        musicDir.mkdirs()
         lyricsDir.mkdirs()
-        coversDir.mkdirs()
         val audio = mutableListOf<Pair<Uri, String>>()
         val lyrics = mutableListOf<Pair<Uri, String>>()
         var skipped = 0
@@ -152,7 +194,8 @@ class MusicImporter(
         var imported = 0
         var nextId = (dao.minUploadedId() ?: 0L) - 1
         val attachedIds = mutableSetOf<Long>()
-        // 先把歌词复制进私有目录：base(小写) -> 绝对路径
+        val newIds = mutableListOf<Long>()
+        // 先把歌词（纯文本）复制进私有目录：base(小写) -> 绝对路径
         val copiedLyrics = mutableMapOf<String, String>()
         for ((uri, name) in lyrics) {
             val base = name.substringBeforeLast('.').trim()
@@ -165,7 +208,9 @@ class MusicImporter(
         for ((uri, name) in audio) {
             val base = name.substringBeforeLast('.').trim()
             val baseKey = base.lowercase()
-            val existing = dao.findUploadedByName(name)
+            val uriStr = uri.toString()
+            persistReadPermission(uri)
+            val existing = dao.findByContentUri(uriStr) ?: dao.findUploadedByName(name)
             if (existing != null) {
                 // 重复歌曲：跳过音频，但若这次选了新歌词则挂到已有条目上
                 val lp = copiedLyrics[baseKey]
@@ -177,20 +222,21 @@ class MusicImporter(
                 skipped++
                 continue
             }
-            val target = File(musicDir, name)
-            if (!copyTo(uri, target)) { skipped++; continue }
+            val id = nextId--
             val lyricPath = copiedLyrics[baseKey]
                 ?: File(lyricsDir, "$base.lrc").takeIf { it.isFile }?.absolutePath
             if (lyricPath != null) consumedLyrics += baseKey
-            val track = readTrack(target, name, nextId--, lyricPath)
-            val coverPath = extractCover(target, track.id)
+            val track = readUriTrack(uri, name, id, lyricPath)
+            // 内嵌封面：用 URI 读取后缓存到 files/covers/<id>.img（小图，非媒体文件本体）
+            val coverPath = extractCoverFromUri(uri, track.id)
             val trackWithCover = if (coverPath != null) track.copy(coverPath = coverPath) else track
             dao.insertUploaded(trackWithCover)
             imported++
+            newIds += track.id
             if (lyricPath != null) attachedIds += track.id
         }
 
-        // 单独导入的歌词（没和音频一起选）：按文件名匹配曲库里已有的歌
+        // 单独添加的歌词（没和音频一起选）：按文件名匹配曲库里已有的歌
         val remaining = copiedLyrics.filterKeys { it !in consumedLyrics }
         if (remaining.isNotEmpty()) {
             for (track in dao.uploadedAll()) {
@@ -202,7 +248,58 @@ class MusicImporter(
                 }
             }
         }
+        importedSongIds.clear()
+        importedSongIds.addAll(newIds)
         ImportResult(imported = imported, skipped = skipped, lyrics = attachedIds.size)
+    }
+
+    /** 由 content URI 构建音频 MediaTrack（直接引用原文件，contentUri 存引用 URI） */
+    private fun readUriTrack(uri: Uri, name: String, id: Long, lyricPath: String?): MediaTrack {
+        val base = name.substringBeforeLast('.')
+        val ext = name.substringAfterLast('.', "").lowercase()
+        val meta = readUriMeta(uri)
+        return MediaTrack(
+            id = id,
+            kind = MediaKind.AUDIO.value,
+            title = meta.title ?: base,
+            artist = meta.artist,
+            album = meta.album,
+            albumArtist = null,
+            durationMs = meta.durationMs,
+            bitrate = meta.bitrate,
+            size = meta.size,
+            year = meta.year,
+            genre = null,
+            trackNumber = 0,
+            discNumber = 0,
+            mimeType = MIME_BY_EXT[ext],
+            filePath = uri.toString(),
+            parentPath = null,
+            displayName = name,
+            dateModified = System.currentTimeMillis() / 1000,
+            dateAdded = System.currentTimeMillis(),
+            uploaded = true,
+            lyricPath = lyricPath,
+            contentUri = uri.toString(),
+        )
+    }
+
+    /** 从 URI 读取内嵌封面并缓存到 files/covers/<id>.img（小图，不是媒体文件本体） */
+    private fun extractCoverFromUri(uri: Uri, id: Long): String? {
+        val mmr = MediaMetadataRetriever()
+        return try {
+            mmr.setDataSource(context, uri)
+            val bytes = mmr.embeddedPicture
+            if (bytes == null || bytes.isEmpty()) return null
+            coversDir.mkdirs()
+            val out = File(coversDir, "$id.img")
+            out.writeBytes(bytes)
+            out.absolutePath
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { mmr.release() }
+        }
     }
 
     /** 读取内嵌封面写入 files/covers/<id>.img；无封面返回 null */
@@ -318,6 +415,16 @@ class MusicImporter(
             uploaded = true,
             lyricPath = lyricPath,
         )
+    }
+
+    /**
+     * 持久化 SAF 读取授权：content:// 引用条目在进程重启后仍需可读（否则播放时 openFileDescriptor 会 SecurityException）。
+     * 忽略异常（非 DocumentProvider 的 URI 可能不支持 persistable 授权）。
+     */
+    private fun persistReadPermission(uri: Uri) {
+        runCatching {
+            resolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
     }
 
     private fun displayName(uri: Uri): String? {

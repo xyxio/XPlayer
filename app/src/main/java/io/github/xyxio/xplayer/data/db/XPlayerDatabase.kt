@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [MediaTrack::class, Playlist::class, PlaylistSong::class],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class XPlayerDatabase : RoomDatabase() {
@@ -68,13 +68,20 @@ abstract class XPlayerDatabase : RoomDatabase() {
             }
         }
 
+        /** v5 -> v6：媒体条目加 contentUri（添加歌曲/视频直接引用原文件的 content:// URI） */
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE media_track ADD COLUMN contentUri TEXT")
+            }
+        }
+
         fun get(context: Context): XPlayerDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     XPlayerDatabase::class.java,
                     "xplayer.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { instance = it }

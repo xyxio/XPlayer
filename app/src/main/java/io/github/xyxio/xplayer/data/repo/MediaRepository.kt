@@ -55,11 +55,26 @@ class MediaRepository private constructor(private val context: Context) {
 
     fun clearImportState() { _importState.value = null }
 
-    fun importSongs(uris: List<Uri>) {
+    /**
+     * 通过系统文件管理器选中的文件添加歌曲（直接引用原文件，不复制音频）。
+     * [addToPlaylistId] 非空时（歌单详情内「添加歌曲」）把本次新添加的歌曲自动加入该歌单。
+     */
+    fun importSongs(uris: List<Uri>, addToPlaylistId: Long? = null) {
         if (uris.isEmpty()) return
         scope.launch {
             try {
-                _importState.value = importer.import(uris)
+                val result = importer.import(uris)
+                if (addToPlaylistId != null) {
+                    val ids = importer.importedSongIds.toList()
+                    if (ids.isNotEmpty()) {
+                        playlistDao.append(addToPlaylistId, ids, System.currentTimeMillis())
+                        _importState.value = ImportResult(result.imported, result.skipped, result.lyrics)
+                    } else {
+                        _importState.value = ImportResult(result.imported, result.skipped, result.lyrics)
+                    }
+                } else {
+                    _importState.value = result
+                }
             } catch (e: Exception) {
                 _importState.value = ImportResult(0, uris.size, 0)
             }
@@ -98,11 +113,20 @@ class MediaRepository private constructor(private val context: Context) {
         }
     }
 
-    /** 删除上传歌曲：私有文件 + 歌词 + 歌单关联 + 记录一并清理 */
+    /**
+     * 删除上传歌曲/添加的视频：清理歌单关联 + 记录；
+     * 仅删除应用私有目录内的副本文件（旧版导入复制到 files/music、裁剪产物等），
+     * 直接引用的手机原文件（contentUri / 外部路径）绝不删除。
+     */
     fun deleteUploaded(track: MediaTrack) {
         if (!track.uploaded) return
         scope.launch {
-            runCatching { track.filePath?.let { java.io.File(it).delete() } }
+            // 仅当条目指向应用私有目录内的旧版副本（files/music/...）时才删文件；引用原文件不删
+            val privateDir = context.filesDir.absolutePath + "/"
+            val fp = track.filePath
+            if (track.contentUri.isNullOrEmpty() && fp != null && fp.startsWith(privateDir)) {
+                runCatching { java.io.File(fp).delete() }
+            }
             runCatching { track.lyricPath?.let { java.io.File(it).delete() } }
             runCatching { track.coverPath?.let { java.io.File(it).delete() } }
             playlistDao.removeTrackEverywhere(track.id)
@@ -141,12 +165,27 @@ class MediaRepository private constructor(private val context: Context) {
         scope.launch {
             try {
                 _trimState.value = TrimState.Running(0f)
-                val src = track.filePath ?: throw IllegalStateException("该歌曲没有本地文件")
+                // libmpv 不支持 content://：引用原文件的条目先复制到缓存临时文件作为裁剪输入
+                var tempCopy: java.io.File? = null
+                val src: String = if (!track.contentUri.isNullOrEmpty()) {
+                    val tmp = java.io.File(context.cacheDir, "trim-src-${track.id}.tmp")
+                    context.contentResolver.openInputStream(Uri.parse(track.contentUri))?.use { ins ->
+                        tmp.outputStream().use { out -> ins.copyTo(out) }
+                    } ?: throw IllegalStateException("无法读取原文件")
+                    tempCopy = tmp
+                    tmp.absolutePath
+                } else {
+                    track.filePath ?: throw IllegalStateException("该歌曲没有本地文件")
+                }
                 val newTitle = "${track.title}(剪辑)"
                 val safeName = newTitle.replace(Regex("[\\\\/:*?\"<>|]"), "_") + ".wav"
                 val outFile = java.io.File(context.filesDir, "music/$safeName")
-                AudioTrim.trimToWav(context, src, startMs, endMs, outFile) { p ->
-                    _trimState.value = TrimState.Running(p)
+                try {
+                    AudioTrim.trimToWav(context, src, startMs, endMs, outFile) { p ->
+                        _trimState.value = TrimState.Running(p)
+                    }
+                } finally {
+                    runCatching { tempCopy?.delete() }
                 }
                 val newTrack = importer.insertFile(outFile, newTitle)
                 _trimState.value = TrimState.Done("已生成剪辑：「${newTrack.title}」(${io.github.xyxio.xplayer.ui.formatDuration(newTrack.durationMs)})")

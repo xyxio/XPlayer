@@ -158,7 +158,6 @@ fun LibraryScreen(
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var pendingAddTracks by remember { mutableStateOf<List<MediaTrack>>(emptyList()) }
     var addToPlaylistFor by remember { mutableStateOf<MediaTrack?>(null) }
-    var addSongsTo by remember { mutableStateOf<Long?>(null) }
     var renameTarget by remember { mutableStateOf<PlaylistWithCount?>(null) }
     var deleteTarget by remember { mutableStateOf<PlaylistWithCount?>(null) }
     var deleteSongTarget by remember { mutableStateOf<MediaTrack?>(null) }
@@ -189,6 +188,12 @@ fun LibraryScreen(
     ) { uris ->
         if (uris.isNotEmpty()) viewModel.importVideos(uris, addToVideoPlaylistId = selectedVideoPlaylist)
     }
+    // 歌单详情内「添加歌曲」：同样走系统文件管理器选音频（可顺带选 .lrc），选中后自动加入当前歌单
+    val songPickerForPlaylist = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) viewModel.importSongs(uris, addToPlaylistId = selectedPlaylist)
+    }
 
     val isAudio = kind == MediaKind.AUDIO
     val inPlaylistDetail = isAudio && tab == 0 && selectedPlaylist != null
@@ -216,18 +221,19 @@ fun LibraryScreen(
                 isAudio && tab == 1 -> ExtendedFloatingActionButton(
                     onClick = { importPicker.launch(arrayOf("*/*")) },
                     icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                    text = { Text("导入歌曲") },
+                    text = { Text("添加歌曲") },
                 )
                 isAudio && tab == 0 && selectedPlaylist == null -> ExtendedFloatingActionButton(
                     onClick = { showCreatePlaylist = true },
                     icon = { Icon(Icons.Default.Add, contentDescription = null) },
                     text = { Text("新建歌单") },
                 )
-                inPlaylistDetail -> FloatingActionButton(
-                    onClick = { addSongsTo = selectedPlaylist },
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "添加歌曲")
-                }
+                // 歌单详情内：与「添加歌曲」同款样式，走系统文件管理器选音频（选中后自动加入本歌单）
+                inPlaylistDetail -> ExtendedFloatingActionButton(
+                    onClick = { songPickerForPlaylist.launch(arrayOf("*/*")) },
+                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                    text = { Text("添加歌曲") },
+                )
                 inVideoRoot -> Column(horizontalAlignment = Alignment.End) {
                     // MX 式：右下角「最近播放」直达按钮
                     FloatingActionButton(
@@ -241,7 +247,7 @@ fun LibraryScreen(
                     ExtendedFloatingActionButton(
                         onClick = { videoPicker.launch(arrayOf("video/*")) },
                         icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                        text = { Text("导入视频") },
+                        text = { Text("添加视频") },
                     )
                     Spacer(Modifier.height(12.dp))
                     ExtendedFloatingActionButton(
@@ -254,7 +260,7 @@ fun LibraryScreen(
                 inVideoDetail -> ExtendedFloatingActionButton(
                     onClick = { videoPickerForPlaylist.launch(arrayOf("video/*")) },
                     icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                    text = { Text("导入视频") },
+                    text = { Text("添加视频") },
                 )
             }
         },
@@ -463,24 +469,11 @@ fun LibraryScreen(
         )
     }
 
-    addSongsTo?.let { pid ->
-        val existing = playlistSongs.map { it.id }.toSet()
-        AddSongsDialog(
-            uploaded = uploaded,
-            existingIds = existing,
-            onDismiss = { addSongsTo = null },
-            onConfirm = { tracks ->
-                viewModel.addToPlaylist(pid, tracks)
-                addSongsTo = null
-            },
-        )
-    }
-
     deleteSongTarget?.let { track ->
         AlertDialog(
             onDismissRequest = { deleteSongTarget = null },
             title = { Text("删除歌曲") },
-            text = { Text("将从私有曲库删除「${track.title}」，同时移除私有文件和所在歌单中的记录。") },
+            text = { Text("将从曲库移除「${track.title}」及所在歌单的记录（手机里的原文件不会被删除）。") },
             confirmButton = {
                 TextButton(onClick = {
                     viewModel.deleteUploaded(track)
@@ -591,7 +584,7 @@ private fun AllSongsTab(
     if (tracks.isEmpty()) {
         EmptyHint(
             title = "还没有上传歌曲",
-            subtitle = "点右下角「导入歌曲」，从手机里选择音频文件\n可同时选中同名 .lrc 歌词，歌词会自动关联",
+            subtitle = "点右下角「添加歌曲」，从系统文件管理器选音频文件\n可同时选中同名 .lrc 歌词，歌词会自动关联",
         )
         return
     }
@@ -1297,7 +1290,7 @@ private fun VideoPlaylistListTab(
     if (playlists.isEmpty()) {
         EmptyHint(
             title = "还没有视频播放单",
-            subtitle = "点右下角「导入视频」从手机里选视频，或点「新建播放单」整理成播放单\n也可以点右下角的历史按钮查看最近播放",
+            subtitle = "点右下角「添加视频」从系统文件管理器选视频，或点「新建播放单」整理成播放单\n也可以点右下角的历史按钮查看最近播放",
         )
         return
     }

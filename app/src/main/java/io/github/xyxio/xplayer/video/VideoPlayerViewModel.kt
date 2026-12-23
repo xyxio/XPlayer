@@ -118,7 +118,7 @@ class VideoPlayerViewModel(private val appContext: Context) {
     private fun loadCurrent() {
         val track = queue.getOrNull(index) ?: return
         val m = ensureMpv()
-        val uri = MediaScanner.videoUri(track.id)
+        val uri = track.contentUri?.takeIf { it.isNotEmpty() }?.let { Uri.parse(it) } ?: MediaScanner.videoUri(track.id)
         val path = uriToMpvPath(uri)
         currentTrackId = track.id
         // 切视频时清除上一部的外挂字幕与缓存显示
@@ -137,18 +137,21 @@ class VideoPlayerViewModel(private val appContext: Context) {
         }
     }
 
-    /** content:// → fd://N（mpvKt 同款；先尝试解析真实路径） */
+    /**
+     * content:// → fd://N。
+     * 注意：不要先解析真实路径再用路径播放——SAF（系统文件管理器）选中的文件可能位于
+     * Alarms 等非媒体目录，READ_MEDIA_VIDEO 不覆盖这些目录，直接用真实路径会被拒绝（黑屏）。
+     * 通过 openFileDescriptor 拿到的 fd 带 SAF 授权、可 seek，fd:// 始终可读。
+     */
     private fun uriToMpvPath(uri: Uri): String {
-        appContext.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-            val fd = pfd.detachFd()
-            val real = Utils.findRealPath(fd)
-            if (real != null) {
-                ParcelFileDescriptor.adoptFd(fd).close()
-                return real
+        runCatching {
+            appContext.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                val fd = pfd.detachFd()
+                openFds.add(fd)
+                return "fd://$fd"
             }
-            openFds.add(fd)
-            return "fd://$fd"
         }
+        // 授权失效或文件已被删除：返回原 URI（mpv 尝试打开会失败，但不崩溃）
         return uri.toString()
     }
 
@@ -377,7 +380,7 @@ class VideoPlayerViewModel(private val appContext: Context) {
                 asr.ensureModel()
                 _asrState.value = AsrState.ExtractingAudio(0f)
                 // 重新解析一次路径（可能在队列切换后）
-                val uri = MediaScanner.videoUri(videoId)
+                val uri = track.contentUri?.takeIf { it.isNotEmpty() }?.let { Uri.parse(it) } ?: MediaScanner.videoUri(videoId)
                 val path = uriToMpvPath(uri)
                 val cacheDir = asr.cacheDirFor(videoId)
                 cacheDir.mkdirs()

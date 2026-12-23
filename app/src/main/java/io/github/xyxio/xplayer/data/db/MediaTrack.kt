@@ -58,4 +58,6 @@ data class MediaTrack(
     val coverPath: String? = null,
     /** 「全部歌曲」自定义排序位置（仅上传歌曲使用，升序；未设置过为 0） */
     @ColumnInfo(defaultValue = "0") val sortOrder: Int = 0,
+    /** 添加的歌曲/视频所引用的原文件 content:// URI（直接引用手机原文件，不复制；为空表示走 MediaStore/私有文件路径） */
+    val contentUri: String? = null,
 )
