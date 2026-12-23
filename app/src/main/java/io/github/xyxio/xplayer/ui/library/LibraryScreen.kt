@@ -185,6 +185,8 @@ fun LibraryScreen(
     var addVideoToPlaylistFor by remember { mutableStateOf<MediaTrack?>(null) }
     var editTagsTarget by remember { mutableStateOf<MediaTrack?>(null) }
     var trimTarget by remember { mutableStateOf<MediaTrack?>(null) }
+    // 视频行「移出播放单」二次确认目标（视频 + 所属播放单 id）
+    var videoRemoveTarget by remember { mutableStateOf<Pair<Long, MediaTrack>?>(null) }
 
     val importPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
@@ -401,7 +403,7 @@ fun LibraryScreen(
                             onOpenDisplaySettings = { showVideoDisplaySettings = true },
                             onBack = { viewModel.closeVideoPlaylist() },
                             onPlay = { list, idx -> onPlay(list, idx) },
-                            onRemove = { track -> viewModel.removeFromVideoPlaylist(selectedVideoPlaylist!!, track.id) },
+                            onRemove = { track -> videoRemoveTarget = selectedVideoPlaylist!! to track },
                             onReorder = { ids -> viewModel.reorderPlaylistSongs(selectedVideoPlaylist!!, ids) },
                         )
                         else -> VideoPlaylistListTab(
@@ -575,6 +577,21 @@ fun LibraryScreen(
                 }) { Text("删除") }
             },
             dismissButton = { TextButton(onClick = { videoDeleteTarget = null }) { Text("取消") } },
+        )
+    }
+
+    videoRemoveTarget?.let { (pid, video) ->
+        AlertDialog(
+            onDismissRequest = { videoRemoveTarget = null },
+            title = { Text("移出播放单") },
+            text = { Text("确定将「${video.title}」从播放单中移出吗？\n不会删除手机里的原视频文件。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.removeFromVideoPlaylist(pid, video.id)
+                    videoRemoveTarget = null
+                }) { Text("移出") }
+            },
+            dismissButton = { TextButton(onClick = { videoRemoveTarget = null }) { Text("取消") } },
         )
     }
 
@@ -807,6 +824,37 @@ private fun TrackMenu(
                 leadingIcon = { Icon(Icons.Default.ContentCut, contentDescription = null) },
                 onClick = { expanded = false; onTrim() },
             )
+        }
+    }
+}
+
+/**
+ * 视频行「更多」菜单（⋮）：与音乐 TrackMenu 同款结构，后续可在此继续扩展功能项。
+ * 目前含「移出播放单」，点击后由调用方弹二次确认。
+ */
+@Composable
+private fun VideoTrackMenu(
+    onRemove: () -> Unit,
+    onDetailInfo: (() -> Unit)? = null,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }) {
+            Icon(Icons.Default.MoreVert, contentDescription = "更多")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text("移出播放单") },
+                leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
+                onClick = { expanded = false; onRemove() },
+            )
+            if (onDetailInfo != null) {
+                DropdownMenuItem(
+                    text = { Text("详细信息") },
+                    leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                    onClick = { expanded = false; onDetailInfo() },
+                )
+            }
         }
     }
 }
@@ -1485,13 +1533,8 @@ private fun VideoPlaylistDetailTab(
                         isDragging = reorder.draggingIndex == i,
                         onClick = { onPlay(videos, i) },
                         trailing = {
-                            IconButton(onClick = { onRemove(video) }) {
-                                Icon(
-                                    Icons.Default.Delete,
-                                    contentDescription = "移出播放单",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                            // 更多菜单（⋮）：移出播放单等操作（后续可扩展），删除走二次确认
+                            VideoTrackMenu(onRemove = { onRemove(video) })
                             DragHandle(
                                 onDragStart = { reorder.onDragStart(i) },
                                 onDrag = { dy -> reorder.onDrag(dy) },
