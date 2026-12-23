@@ -333,11 +333,9 @@ fun LibraryScreen(
             LaunchedEffect(kind) {
                 when {
                     kind == MediaKind.VIDEO && pagerState.currentPage != 2 -> pagerState.scrollToPage(2)
-                    // 从视频页回音乐侧：固定落在「全部歌曲」(page 1)，不回到上次的歌单页
-                    kind == MediaKind.AUDIO && pagerState.currentPage == 2 -> {
-                        setTab(1)
-                        pagerState.scrollToPage(1)
-                    }
+                    // 点「音乐」从视频页回音乐侧：回到之前所在的音乐 Tab（如从歌单点视频过去，点音乐就回歌单）。
+                    // 注意：视频页右滑回音乐走的是 currentPage 同步（落在滑到的页面，即全部歌曲），不经过这里。
+                    kind == MediaKind.AUDIO && pagerState.currentPage == 2 -> pagerState.scrollToPage(tab)
                 }
             }
             LaunchedEffect(pagerState.currentPage) {
