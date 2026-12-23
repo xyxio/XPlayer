@@ -72,11 +72,26 @@ class MediaRepository private constructor(private val context: Context) {
 
     fun clearVideoImportState() { _videoImportState.value = null }
 
-    fun importVideos(uris: List<Uri>) {
+    fun importVideos(uris: List<Uri>, addToVideoPlaylistId: Long? = null) {
         if (uris.isEmpty()) return
         scope.launch {
             try {
-                _videoImportState.value = importer.importVideos(uris)
+                val result = importer.importVideos(uris)
+                // 若指定了播放单（播放单详情内导入→自动加入）：把本次新导入的视频加入该播放单
+                if (addToVideoPlaylistId != null) {
+                    val ids = importer.importedIds.toList()
+                    if (ids.isNotEmpty()) {
+                        playlistDao.append(addToVideoPlaylistId, ids, System.currentTimeMillis())
+                    }
+                    // 播放单内导入场景：提示「已加入播放单」数量（新导入 + 库里已有并入播放单的）
+                    _videoImportState.value = VideoImportResult(
+                        imported = ids.size,
+                        skipped = 0,
+                        addedToPlaylist = ids.size,
+                    )
+                    return@launch
+                }
+                _videoImportState.value = result
             } catch (e: Exception) {
                 _videoImportState.value = VideoImportResult(0, uris.size)
             }

@@ -166,7 +166,6 @@ fun LibraryScreen(
     var pendingVideoTracks by remember { mutableStateOf<List<MediaTrack>>(emptyList()) }
     var videoRenameTarget by remember { mutableStateOf<PlaylistWithCount?>(null) }
     var videoDeleteTarget by remember { mutableStateOf<PlaylistWithCount?>(null) }
-    var addVideosTo by remember { mutableStateOf<Long?>(null) }
     var addVideoToPlaylistFor by remember { mutableStateOf<MediaTrack?>(null) }
     var editTagsTarget by remember { mutableStateOf<MediaTrack?>(null) }
     var trimTarget by remember { mutableStateOf<MediaTrack?>(null) }
@@ -181,6 +180,12 @@ fun LibraryScreen(
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
         if (uris.isNotEmpty()) viewModel.importVideos(uris)
+    }
+    // 播放单内部「导入视频并加入播放单」：选完后导入，再把这些视频加入当前播放单
+    val videoPickerForPlaylist = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) viewModel.importVideos(uris, addToVideoPlaylistId = selectedVideoPlaylist)
     }
 
     val isAudio = kind == MediaKind.AUDIO
@@ -243,11 +248,12 @@ fun LibraryScreen(
                         text = { Text("新建播放单") },
                     )
                 }
-                inVideoDetail -> FloatingActionButton(
-                    onClick = { addVideosTo = selectedVideoPlaylist },
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "添加视频")
-                }
+                // 播放单详情内：与「导入歌曲」同款样式，走系统文件选择器选视频（选中后导入并自动加入本播放单）
+                inVideoDetail -> ExtendedFloatingActionButton(
+                    onClick = { videoPickerForPlaylist.launch(arrayOf("video/*")) },
+                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                    text = { Text("导入视频") },
+                )
             }
         },
     ) { padding ->
@@ -542,19 +548,6 @@ fun LibraryScreen(
                 }) { Text("删除") }
             },
             dismissButton = { TextButton(onClick = { videoDeleteTarget = null }) { Text("取消") } },
-        )
-    }
-
-    addVideosTo?.let { pid ->
-        val existing = videoPlaylistSongs.map { it.id }.toSet()
-        AddVideosDialog(
-            videos = videoTracks,
-            existingIds = existing,
-            onDismiss = { addVideosTo = null },
-            onConfirm = { tracks ->
-                viewModel.addToVideoPlaylist(pid, tracks)
-                addVideosTo = null
-            },
         )
     }
 

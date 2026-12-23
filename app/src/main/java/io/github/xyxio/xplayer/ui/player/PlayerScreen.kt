@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Lyrics
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
@@ -180,10 +181,30 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
         }
 
         Spacer(Modifier.height(8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // 五槽等宽布局：模式 | 上一首 | 播放(居中) | 下一首 | 占位（后续自定义）
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            // 播放模式单按钮：顺序播放 → 随机播放 → 单曲循环 循环切换
+            IconButton(onClick = viewModel::cyclePlayMode, modifier = Modifier.size(56.dp)) {
+                Icon(
+                    when (playMode) {
+                        PlayMode.SHUFFLE -> Icons.Default.Shuffle
+                        PlayMode.REPEAT_ONE -> Icons.Default.RepeatOne
+                        PlayMode.SEQUENTIAL -> Icons.Default.Repeat
+                    },
+                    contentDescription = playMode.label,
+                    tint = if (playMode == PlayMode.SEQUENTIAL) MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(32.dp),
+                )
+            }
             IconButton(onClick = viewModel::prev, modifier = Modifier.size(56.dp)) {
                 Icon(Icons.Default.SkipPrevious, "上一首", modifier = Modifier.size(40.dp))
             }
+            // 播放键始终居中：左右各两个等宽槽位
             Surface(
                 shape = RoundedCornerShape(50),
                 color = MaterialTheme.colorScheme.primary,
@@ -201,17 +222,12 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
             IconButton(onClick = viewModel::next, modifier = Modifier.size(56.dp)) {
                 Icon(Icons.Default.SkipNext, "下一首", modifier = Modifier.size(40.dp))
             }
-            // 播放模式单按钮：顺序播放 → 随机播放 → 单曲循环 循环切换
-            IconButton(onClick = viewModel::cyclePlayMode, modifier = Modifier.size(56.dp)) {
+            // 右侧占位按钮：暂无功能，后续按需填入（保持与左侧对称、播放键居中）
+            IconButton(onClick = {}, modifier = Modifier.size(56.dp)) {
                 Icon(
-                    when (playMode) {
-                        PlayMode.SHUFFLE -> Icons.Default.Shuffle
-                        PlayMode.REPEAT_ONE -> Icons.Default.RepeatOne
-                        PlayMode.SEQUENTIAL -> Icons.Default.Repeat
-                    },
-                    contentDescription = playMode.label,
-                    tint = if (playMode == PlayMode.SEQUENTIAL) MaterialTheme.colorScheme.onSurfaceVariant
-                    else MaterialTheme.colorScheme.primary,
+                    Icons.Default.MoreHoriz,
+                    contentDescription = "占位",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
                     modifier = Modifier.size(32.dp),
                 )
             }

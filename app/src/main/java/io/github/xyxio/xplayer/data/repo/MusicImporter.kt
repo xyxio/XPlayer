@@ -22,11 +22,16 @@ data class ImportResult(val imported: Int, val skipped: Int, val lyrics: Int) {
         }
 }
 
-/** 视频导入结果 */
-data class VideoImportResult(val imported: Int, val skipped: Int) {
+/**
+ * 视频导入结果。
+ * [addedToPlaylist] > 0 表示在播放单详情内导入并已加入该播放单（= 成功加入的视频数）。
+ */
+data class VideoImportResult(val imported: Int, val skipped: Int, val addedToPlaylist: Int = 0) {
     val summary: String
         get() = buildString {
-            if (imported > 0) {
+            if (addedToPlaylist > 0) {
+                append("已加入 $addedToPlaylist 个视频到播放单")
+            } else if (imported > 0) {
                 append("已导入 $imported 个视频")
                 if (skipped > 0) append("，跳过 $skipped 个")
             } else {
@@ -59,13 +64,19 @@ class MusicImporter(
         var imported = 0
         var skipped = 0
         var nextId = (dao.minUploadedId() ?: 0L) - 1
+        importedIds.clear()
         for (uri in uris) {
             val name = displayName(uri)
             if (name.isNullOrBlank()) { skipped++; continue }
             val ext = name.substringAfterLast('.', "").lowercase()
             if (ext !in VIDEO_EXTS) { skipped++; continue }
-            // 同名视频已存在（无论扫描来的还是之前导入的）：跳过，避免列表里出现重复条目
-            if (dao.findByDisplayName(name, MediaKind.VIDEO.value) != null) { skipped++; continue }
+            // 同名视频已存在（无论扫描来的还是之前导入的）：不重复入库，但记下条目 id，
+            // 供「导入并加入播放单」场景复用已有条目（避免列表里出现重复条目）
+            dao.findByDisplayName(name, MediaKind.VIDEO.value)?.let { existing ->
+                skipped++
+                importedIds += existing.id
+                continue
+            }
             val target = File(videosDir, name)
             if (!copyTo(uri, target)) { skipped++; continue }
             val id = nextId--
@@ -104,9 +115,13 @@ class MusicImporter(
                 )
             )
             imported++
+            importedIds += id
         }
         VideoImportResult(imported, skipped)
     }
+
+    /** 上一次 importVideos 新入库的条目 id（供调用方加入播放单） */
+    val importedIds = mutableListOf<Long>()
 
     /** 读视频容器的标题元数据（没有就返回 null） */
     private fun mmrTitle(file: File): String? {
