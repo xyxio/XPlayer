@@ -14,8 +14,17 @@ interface MediaTrackDao {
     fun observeByKind(kind: Int): Flow<List<MediaTrack>>
 
     // ---------- 用户上传的私有曲库 ----------
-    @Query("SELECT * FROM media_track WHERE uploaded = 1 AND kind = 1 ORDER BY dateAdded DESC, title COLLATE NOCASE ASC")
+    @Query("SELECT * FROM media_track WHERE uploaded = 1 AND kind = 1 ORDER BY sortOrder ASC, dateAdded DESC, title COLLATE NOCASE ASC")
     fun observeUploaded(): Flow<List<MediaTrack>>
+
+    /** 「全部歌曲」拖拽重排：按传入 id 顺序写回 sortOrder=0..n-1 */
+    @Transaction
+    suspend fun reorderUploaded(ids: List<Long>) {
+        ids.forEachIndexed { i, id -> updateSortOrder(id, i) }
+    }
+
+    @Query("UPDATE media_track SET sortOrder = :order WHERE id = :id AND uploaded = 1")
+    suspend fun updateSortOrder(id: Long, order: Int)
 
     @Query("SELECT * FROM media_track WHERE uploaded = 1 AND displayName = :name LIMIT 1")
     suspend fun findUploadedByName(name: String): MediaTrack?

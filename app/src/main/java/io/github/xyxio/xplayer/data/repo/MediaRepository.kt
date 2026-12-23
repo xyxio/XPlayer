@@ -185,7 +185,14 @@ class MediaRepository private constructor(private val context: Context) {
     suspend fun playlist(id: Long): Playlist? = playlistDao.byId(id)
 
     suspend fun createPlaylist(name: String, type: Int = PlaylistType.SONG): Long =
-        playlistDao.insert(Playlist(name = name.trim(), createdAt = System.currentTimeMillis(), type = type))
+        playlistDao.insert(
+            Playlist(
+                name = name.trim(),
+                createdAt = System.currentTimeMillis(),
+                type = type,
+                position = playlistDao.maxPosition(type) + 1,
+            )
+        )
 
     suspend fun renamePlaylist(id: Long, name: String) {
         val p = playlistDao.byId(id) ?: return
@@ -199,6 +206,17 @@ class MediaRepository private constructor(private val context: Context) {
 
     suspend fun removeFromPlaylist(playlistId: Long, trackId: Long) =
         playlistDao.removeSong(playlistId, trackId)
+
+    // ---------- 拖拽排序 ----------
+    /** 歌单/视频播放单列表按传入顺序重排 */
+    suspend fun reorderPlaylists(ids: List<Long>) = playlistDao.reorder(ids)
+
+    /** 某个歌单/视频播放单内歌曲按传入 trackId 顺序重排 */
+    suspend fun reorderPlaylistSongs(playlistId: Long, trackIds: List<Long>) =
+        playlistDao.reorderSongs(playlistId, trackIds)
+
+    /** 「全部歌曲」按传入 id 顺序重排 */
+    suspend fun reorderUploadedSongs(ids: List<Long>) = dao.reorderUploaded(ids)
 
     // ---------- 视频最近播放 ----------
     fun observeRecentVideos(limit: Int = 50): Flow<List<MediaTrack>> = dao.observeRecentVideos(limit)

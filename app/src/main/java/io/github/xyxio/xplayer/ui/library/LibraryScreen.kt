@@ -79,7 +79,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import io.github.xyxio.xplayer.data.db.MediaTrack
 import io.github.xyxio.xplayer.data.db.PlaylistWithCount
@@ -339,6 +341,7 @@ fun LibraryScreen(
                                 onOpen = { viewModel.openPlaylist(it) },
                                 onRename = { renameTarget = it },
                                 onDelete = { deleteTarget = it },
+                                onReorder = { ids -> viewModel.reorderPlaylists(ids) },
                             )
                         } else {
                             PlaylistDetailTab(
@@ -348,6 +351,7 @@ fun LibraryScreen(
                                 onBack = { viewModel.closePlaylist() },
                                 onPlay = onPlay,
                                 onRemove = { track -> viewModel.removeFromPlaylist(pid, track.id) },
+                                onReorder = { ids -> viewModel.reorderPlaylistSongs(pid, ids) },
                             )
                         }
                     }
@@ -359,6 +363,7 @@ fun LibraryScreen(
                         onDelete = { deleteSongTarget = it },
                         onEditTags = { editTagsTarget = it },
                         onTrim = { trimTarget = it },
+                        onReorder = { ids -> viewModel.reorderUploadedSongs(ids) },
                     )
                     // 视频页：无导航栏，只有「视频播放单」；右下角为最近播放 + 新建播放单
                     else -> when {
@@ -373,12 +378,14 @@ fun LibraryScreen(
                             onBack = { viewModel.closeVideoPlaylist() },
                             onPlay = { list, idx -> onPlay(list, idx) },
                             onRemove = { track -> viewModel.removeFromVideoPlaylist(selectedVideoPlaylist!!, track.id) },
+                            onReorder = { ids -> viewModel.reorderPlaylistSongs(selectedVideoPlaylist!!, ids) },
                         )
                         else -> VideoPlaylistListTab(
                             playlists = videoPlaylists,
                             onOpen = { viewModel.openVideoPlaylist(it) },
                             onRename = { videoRenameTarget = it },
                             onDelete = { videoDeleteTarget = it },
+                            onReorder = { ids -> viewModel.reorderPlaylists(ids) },
                         )
                     }
                 }
@@ -579,6 +586,7 @@ private fun AllSongsTab(
     onDelete: (MediaTrack) -> Unit,
     onEditTags: (MediaTrack) -> Unit = {},
     onTrim: (MediaTrack) -> Unit = {},
+    onReorder: (List<Long>) -> Unit = {},
 ) {
     if (tracks.isEmpty()) {
         EmptyHint(
@@ -587,12 +595,19 @@ private fun AllSongsTab(
         )
         return
     }
+    // 拖拽排序状态：以 id 顺序驱动展示
+    val density = LocalDensity.current
+    val rowHeightPx = with(density) { 76.dp.toPx() }
+    val reorder = rememberReorderState(tracks.map { it.id }, rowHeightPx, onReorder)
+    val byId = tracks.associateBy { it.id }
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
-        itemsIndexed(tracks, key = { _, t -> t.id }) { i, track ->
+        itemsIndexed(reorder.displayIds, key = { _, id -> id }) { i, id ->
+            val track = byId[id] ?: return@itemsIndexed
             TrackRow(
                 track = track,
                 display = display,
                 index = i + 1,
+                isDragging = reorder.draggingIndex == i,
                 onClick = { onPlay(tracks, tracks.indexOf(track)) },
                 trailing = {
                     TrackMenu(
@@ -602,9 +617,14 @@ private fun AllSongsTab(
                         onEditTags = { onEditTags(track) },
                         onTrim = { onTrim(track) },
                     )
+                    DragHandle(
+                        onDragStart = { reorder.onDragStart(i) },
+                        onDrag = { dy -> reorder.onDrag(dy) },
+                        onDragEnd = { reorder.onDragEnd() },
+                    )
                 },
             )
-            if (i < tracks.lastIndex) RowSeparator()
+            if (i < reorder.displayIds.lastIndex) RowSeparator()
         }
     }
 }
@@ -630,6 +650,8 @@ private fun TrackRow(
     isAudioRow: Boolean = true,
     /** 列表序号（从 1 开始）；null = 不显示序号 */
     index: Int? = null,
+    /** 正在被拖动排序（背景高亮提示） */
+    isDragging: Boolean = false,
     onClick: () -> Unit,
     trailing: @Composable () -> Unit = {},
 ) {
@@ -638,7 +660,10 @@ private fun TrackRow(
     val showSub = if (isAudio) display.anySubInfo else true
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        modifier = Modifier.fillMaxWidth()
+            .background(if (isDragging) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
     ) {
         if (index != null) {
             Text(
@@ -765,6 +790,7 @@ private fun PlaylistListTab(
     onOpen: (Long) -> Unit,
     onRename: (PlaylistWithCount) -> Unit,
     onDelete: (PlaylistWithCount) -> Unit,
+    onReorder: (List<Long>) -> Unit = {},
 ) {
     if (playlists.isEmpty()) {
         EmptyHint(
@@ -773,28 +799,40 @@ private fun PlaylistListTab(
         )
         return
     }
+    val density = LocalDensity.current
+    val rowHeightPx = with(density) { 72.dp.toPx() }
+    val reorder = rememberReorderState(playlists.map { it.id }, rowHeightPx, onReorder)
+    val byId = playlists.associateBy { it.id }
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
-        items(playlists, key = { it.id }) { pl ->
+        itemsIndexed(reorder.displayIds, key = { _, id -> id }) { i, id ->
+            val pl = byId[id] ?: return@itemsIndexed
             var menu by remember { mutableStateOf(false) }
             ListItem(
                 headlineContent = { Text(pl.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 supportingContent = { Text("${pl.count} 首歌曲") },
                 trailingContent = {
-                    Box {
-                        IconButton(onClick = { menu = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "更多")
-                        }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(
-                                text = { Text("重命名") },
-                                leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
-                                onClick = { menu = false; onRename(pl) },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("删除歌单") },
-                                leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
-                                onClick = { menu = false; onDelete(pl) },
-                            )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        DragHandle(
+                            onDragStart = { reorder.onDragStart(i) },
+                            onDrag = { dy -> reorder.onDrag(dy) },
+                            onDragEnd = { reorder.onDragEnd() },
+                        )
+                        Box {
+                            IconButton(onClick = { menu = true }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "更多")
+                            }
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("重命名") },
+                                    leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                                    onClick = { menu = false; onRename(pl) },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("删除歌单") },
+                                    leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
+                                    onClick = { menu = false; onDelete(pl) },
+                                )
+                            }
                         }
                     }
                 },
@@ -813,6 +851,7 @@ private fun PlaylistDetailTab(
     onBack: () -> Unit,
     onPlay: (List<MediaTrack>, Int) -> Unit,
     onRemove: (MediaTrack) -> Unit,
+    onReorder: (List<Long>) -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -843,12 +882,18 @@ private fun PlaylistDetailTab(
                 subtitle = "点右下角按钮，从「全部歌曲」里挑选歌曲加入歌单",
             )
         } else {
+            val density = LocalDensity.current
+            val rowHeightPx = with(density) { 76.dp.toPx() }
+            val reorder = rememberReorderState(songs.map { it.id }, rowHeightPx, onReorder)
+            val byId = songs.associateBy { it.id }
             LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
-                itemsIndexed(songs, key = { _, t -> t.id }) { i, track ->
+                itemsIndexed(reorder.displayIds, key = { _, id -> id }) { i, id ->
+                    val track = byId[id] ?: return@itemsIndexed
                     TrackRow(
                         track = track,
                         display = display,
                         index = i + 1,
+                        isDragging = reorder.draggingIndex == i,
                         onClick = { onPlay(songs, songs.indexOf(track)) },
                         trailing = {
                             IconButton(onClick = { onRemove(track) }) {
@@ -858,9 +903,14 @@ private fun PlaylistDetailTab(
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                            DragHandle(
+                                onDragStart = { reorder.onDragStart(i) },
+                                onDrag = { dy -> reorder.onDrag(dy) },
+                                onDragEnd = { reorder.onDragEnd() },
+                            )
                         },
                     )
-                    if (i < songs.lastIndex) RowSeparator()
+                    if (i < reorder.displayIds.lastIndex) RowSeparator()
                 }
             }
         }
@@ -1242,6 +1292,7 @@ private fun VideoPlaylistListTab(
     onOpen: (Long) -> Unit,
     onRename: (PlaylistWithCount) -> Unit,
     onDelete: (PlaylistWithCount) -> Unit,
+    onReorder: (List<Long>) -> Unit = {},
 ) {
     if (playlists.isEmpty()) {
         EmptyHint(
@@ -1250,28 +1301,40 @@ private fun VideoPlaylistListTab(
         )
         return
     }
+    val density = LocalDensity.current
+    val rowHeightPx = with(density) { 72.dp.toPx() }
+    val reorder = rememberReorderState(playlists.map { it.id }, rowHeightPx, onReorder)
+    val byId = playlists.associateBy { it.id }
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 180.dp)) {
-        items(playlists, key = { it.id }) { pl ->
+        itemsIndexed(reorder.displayIds, key = { _, id -> id }) { i, id ->
+            val pl = byId[id] ?: return@itemsIndexed
             var menu by remember { mutableStateOf(false) }
             ListItem(
                 headlineContent = { Text(pl.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 supportingContent = { Text("${pl.count} 个视频") },
                 trailingContent = {
-                    Box {
-                        IconButton(onClick = { menu = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "更多")
-                        }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(
-                                text = { Text("重命名") },
-                                leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
-                                onClick = { menu = false; onRename(pl) },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("删除播放单") },
-                                leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
-                                onClick = { menu = false; onDelete(pl) },
-                            )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        DragHandle(
+                            onDragStart = { reorder.onDragStart(i) },
+                            onDrag = { dy -> reorder.onDrag(dy) },
+                            onDragEnd = { reorder.onDragEnd() },
+                        )
+                        Box {
+                            IconButton(onClick = { menu = true }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "更多")
+                            }
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("重命名") },
+                                    leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                                    onClick = { menu = false; onRename(pl) },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("删除播放单") },
+                                    leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
+                                    onClick = { menu = false; onDelete(pl) },
+                                )
+                            }
                         }
                     }
                 },
@@ -1289,6 +1352,7 @@ private fun VideoPlaylistDetailTab(
     onBack: () -> Unit,
     onPlay: (List<MediaTrack>, Int) -> Unit,
     onRemove: (MediaTrack) -> Unit,
+    onReorder: (List<Long>) -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -1319,11 +1383,17 @@ private fun VideoPlaylistDetailTab(
                 subtitle = "点右下角按钮，从手机视频里挑选视频加入播放单",
             )
         } else {
+            val density = LocalDensity.current
+            val rowHeightPx = with(density) { 76.dp.toPx() }
+            val reorder = rememberReorderState(videos.map { it.id }, rowHeightPx, onReorder)
+            val byId = videos.associateBy { it.id }
             LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
-                itemsIndexed(videos, key = { _, v -> v.id }) { i, video ->
+                itemsIndexed(reorder.displayIds, key = { _, id -> id }) { i, id ->
+                    val video = byId[id] ?: return@itemsIndexed
                     TrackRow(
                         track = video,
                         isAudioRow = false,
+                        isDragging = reorder.draggingIndex == i,
                         onClick = { onPlay(videos, i) },
                         trailing = {
                             IconButton(onClick = { onRemove(video) }) {
@@ -1333,9 +1403,14 @@ private fun VideoPlaylistDetailTab(
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                            DragHandle(
+                                onDragStart = { reorder.onDragStart(i) },
+                                onDrag = { dy -> reorder.onDrag(dy) },
+                                onDragEnd = { reorder.onDragEnd() },
+                            )
                         },
                     )
-                    if (i < videos.lastIndex) RowSeparator()
+                    if (i < reorder.displayIds.lastIndex) RowSeparator()
                 }
             }
         }

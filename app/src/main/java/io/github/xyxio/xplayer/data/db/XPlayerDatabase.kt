@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [MediaTrack::class, Playlist::class, PlaylistSong::class],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class XPlayerDatabase : RoomDatabase() {
@@ -60,13 +60,21 @@ abstract class XPlayerDatabase : RoomDatabase() {
             }
         }
 
+        /** v4 -> v5：歌单/播放单列表加 position（自定义排序），全部歌曲加 sortOrder */
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE playlist ADD COLUMN position INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE media_track ADD COLUMN sortOrder INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun get(context: Context): XPlayerDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     XPlayerDatabase::class.java,
                     "xplayer.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { instance = it }

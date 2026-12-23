@@ -158,6 +158,16 @@ class LibraryViewModel(
         viewModelScope.launch { repo.removeFromPlaylist(playlistId, trackId) }
     }
 
+    // ---------- 拖拽排序 ----------
+    /** 歌单/视频播放单列表重排 */
+    fun reorderPlaylists(ids: List<Long>) { viewModelScope.launch { repo.reorderPlaylists(ids) } }
+    /** 歌单/视频播放单内歌曲重排 */
+    fun reorderPlaylistSongs(playlistId: Long, trackIds: List<Long>) {
+        viewModelScope.launch { repo.reorderPlaylistSongs(playlistId, trackIds) }
+    }
+    /** 全部歌曲重排 */
+    fun reorderUploadedSongs(ids: List<Long>) { viewModelScope.launch { repo.reorderUploadedSongs(ids) } }
+
     // ---------- 视频播放单（复用 playlist 表，type=VIDEO） ----------
     val videoPlaylists: StateFlow<List<PlaylistWithCount>> = repo.observePlaylists(PlaylistType.VIDEO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())

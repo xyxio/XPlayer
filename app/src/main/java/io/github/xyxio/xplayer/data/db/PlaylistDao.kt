@@ -12,7 +12,7 @@ data class PlaylistWithCount(val id: Long, val name: String, val count: Int)
 @Dao
 interface PlaylistDao {
 
-    @Query("SELECT * FROM playlist WHERE type = :type ORDER BY createdAt DESC")
+    @Query("SELECT * FROM playlist WHERE type = :type ORDER BY position ASC, createdAt DESC")
     fun observeAll(type: Int = PlaylistType.SONG): Flow<List<Playlist>>
 
     /** 按类型统计曲目数的播放单列表（视频播放单同样复用 playlist_song） */
@@ -21,10 +21,22 @@ interface PlaylistDao {
         SELECT p.id AS id, p.name AS name, COUNT(ps.trackId) AS count
         FROM playlist p LEFT JOIN playlist_song ps ON ps.playlistId = p.id
         WHERE p.type = :type
-        GROUP BY p.id ORDER BY p.createdAt DESC
+        GROUP BY p.id ORDER BY p.position ASC, p.createdAt DESC
         """
     )
     fun observeWithCount(type: Int = PlaylistType.SONG): Flow<List<PlaylistWithCount>>
+
+    /** 拖拽重排后写回新顺序（按传入 id 顺序写入 position=0..n-1） */
+    @Transaction
+    suspend fun reorder(ids: List<Long>) {
+        ids.forEachIndexed { i, id -> updatePosition(id, i) }
+    }
+
+    @Query("UPDATE playlist SET position = :position WHERE id = :id")
+    suspend fun updatePosition(id: Long, position: Int)
+
+    @Query("SELECT IFNULL(MAX(position), -1) FROM playlist WHERE type = :type")
+    suspend fun maxPosition(type: Int): Int
 
     @Insert
     suspend fun insert(playlist: Playlist): Long
@@ -85,4 +97,13 @@ interface PlaylistDao {
     /** 视频被删除后重新入库（MediaStore 给了新 id）：把播放单里对旧 id 的引用迁到新 id */
     @Query("UPDATE OR REPLACE playlist_song SET trackId = :newId WHERE trackId = :oldId")
     suspend fun remapTrackId(oldId: Long, newId: Long)
+
+    /** 歌单/播放单内歌曲拖拽重排：按传入 trackId 顺序写回 position=0..n-1 */
+    @Transaction
+    suspend fun reorderSongs(playlistId: Long, trackIds: List<Long>) {
+        trackIds.forEachIndexed { i, tid -> updateSongPosition(playlistId, tid, i) }
+    }
+
+    @Query("UPDATE playlist_song SET position = :position WHERE playlistId = :playlistId AND trackId = :trackId")
+    suspend fun updateSongPosition(playlistId: Long, trackId: Long, position: Int)
 }

@@ -16,6 +16,8 @@ data class Playlist(
     val name: String,
     @ColumnInfo(defaultValue = "0") val createdAt: Long = 0,
     @ColumnInfo(defaultValue = "0") val type: Int = 0,
+    /** 自定义排序位置（同 type 内升序；拖拽调整后重排） */
+    @ColumnInfo(defaultValue = "0") val position: Int = 0,
 )
 
 /** 播放单类型常量 */

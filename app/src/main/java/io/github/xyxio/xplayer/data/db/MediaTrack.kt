@@ -56,4 +56,6 @@ data class MediaTrack(
     val lyricPath: String? = null,
     /** 导入时提取的内嵌封面图绝对路径（filesDir/covers/<id>.img），无封面为 null */
     val coverPath: String? = null,
+    /** 「全部歌曲」自定义排序位置（仅上传歌曲使用，升序；未设置过为 0） */
+    @ColumnInfo(defaultValue = "0") val sortOrder: Int = 0,
 )

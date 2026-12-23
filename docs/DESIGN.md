@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1~M26 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局 均装机验证）· 最后更新 2026-12-23
+> 状态：M1~M27 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序 均装机验证）· 最后更新 2026-12-23
 
 ## 1. 目标与边界
 
@@ -129,6 +129,10 @@ LyricEntry (trackId, source, format, data)    ← 缓存歌词
 - **M26 播放单内导入视频 + 控制行布局**：
   - 播放单详情 FAB：`inVideoDetail` 分支由 `FloatingActionButton(PlaylistAdd, 添加视频)` 改为 `ExtendedFloatingActionButton("导入视频")`，`onClick` → `videoPickerForPlaylist.launch(arrayOf("video/*"))`（系统文件管理器 DocumentsUI 多选）；选完后 `viewModel.importVideos(uris, addToVideoPlaylistId = selectedVideoPlaylist)`：`MusicImporter.importVideos` 收集 `importedIds`（含「库里已存在的同名条目」），`MediaRepository` 调 `playlistDao.append(id, ids, now)` 加入播放单，`VideoImportResult(addedToPlaylist)` summary 显示「已加入 N 个视频到播放单」；移除旧 `AddVideosDialog`/`addVideosTo` 列表选视频路径
   - 音乐播放页控制行：`Row(fillMaxWidth, SpaceEvenly)` 五槽顺序改为 模式循环按钮 → 上一首 → 播放(72dp 居中) → 下一首 → 占位 `IconButton({}){ Icons.Default.MoreHoriz 半透明 }`，播放键始终居中
+- **M27 拖拽排序**：
+  - DB v5（`MIGRATION_4_5`）：`playlist` 加 `position INTEGER DEFAULT 0`（歌单/视频播放单列表自定义排序），`media_track` 加 `sortOrder INTEGER DEFAULT 0`（全部歌曲自定义排序）；读取改为 `ORDER BY position ASC, createdAt DESC` / `ORDER BY sortOrder ASC, dateAdded DESC, title`；新建歌单 position = maxPosition+1 追加尾部
+  - 写回：`PlaylistDao.reorder(ids)` / `reorderSongs(playlistId, trackIds)`、`MediaTrackDao.reorderUploaded(ids)`（事务内逐条 UPDATE，position/sortOrder=0..n-1）；Repo `reorderPlaylists / reorderPlaylistSongs / reorderUploadedSongs` → VM 同名方法（viewModelScope.launch）
+  - UI（`Reorder.kt`）：`DragHandle`（≡ `Icons.Default.DragHandle`，40dp，`pointerInput` + `detectDragGesturesAfterLongPress`，长按高亮）；`rememberReorderState(ids, rowHeightPx, onReorder)` 管理 `displayIds`（mutableStateListOf）/ `draggingIndex` / `dragOffset`，拖动偏移跨越槽位高度即交换并支持多次换位；松手有变化才提交。5 处列表（歌单列表、歌单详情、全部歌曲、视频播放单列表、视频播放单详情）改用 `reorder.displayIds` 渲染并在行尾（菜单/删除按钮旁）加 `DragHandle`，拖动行浅蓝高亮；「最近播放」保持时间倒序不加拖拽
 
 ## 8. M7 数据模型补充（私有曲库）
 
