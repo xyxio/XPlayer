@@ -8,6 +8,8 @@ import io.github.xyxio.xplayer.data.db.PlaylistType
 import io.github.xyxio.xplayer.data.db.PlaylistWithCount
 import io.github.xyxio.xplayer.data.prefs.SongDisplaySettings
 import io.github.xyxio.xplayer.data.prefs.SongDisplayStore
+import io.github.xyxio.xplayer.data.prefs.VideoDisplaySettings
+import io.github.xyxio.xplayer.data.prefs.VideoDisplayStore
 import io.github.xyxio.xplayer.data.repo.ImportResult
 import io.github.xyxio.xplayer.data.repo.MediaRepository
 import io.github.xyxio.xplayer.data.repo.ScanState
@@ -27,6 +29,7 @@ import kotlinx.coroutines.launch
 class LibraryViewModel(
     private val repo: MediaRepository,
     private val displayStore: SongDisplayStore,
+    private val videoDisplayStore: VideoDisplayStore,
 ) : ViewModel() {
 
     // ---------- 歌曲列表显示设置（全局开关，持久化） ----------
@@ -41,6 +44,20 @@ class LibraryViewModel(
     /** 单项开关 */
     fun updateDisplay(transform: (SongDisplaySettings) -> SongDisplaySettings) {
         viewModelScope.launch { displayStore.update(transform) }
+    }
+
+    // ---------- 视频列表显示设置（视频播放单内，全局开关，持久化） ----------
+    val videoDisplay: StateFlow<VideoDisplaySettings> = videoDisplayStore.settings
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), VideoDisplaySettings())
+
+    /** 视频总开关：true=全部显示，false=只显示标题 */
+    fun setVideoDisplayAll(on: Boolean) {
+        viewModelScope.launch { videoDisplayStore.setAll(on) }
+    }
+
+    /** 视频单项开关 */
+    fun updateVideoDisplay(transform: (VideoDisplaySettings) -> VideoDisplaySettings) {
+        viewModelScope.launch { videoDisplayStore.update(transform) }
     }
 
     val scanState: StateFlow<ScanState> = repo.scanState

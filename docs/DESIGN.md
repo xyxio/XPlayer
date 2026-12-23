@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1~M30 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮 均装机验证）· 最后更新 2026-12-23
+> 状态：M1~M31 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮、M31 视频显示设置 均装机验证）· 最后更新 2026-12-23
 
 ## 1. 目标与边界
 
@@ -168,3 +168,4 @@ MediaTrack.coverPath  String?  // 内嵌封面缓存绝对路径（filesDir/cove
   - `MiniPlayerBar.kt`（新文件）：`Scaffold.bottomBar` 在 `isAudio && nowPlaying.hasMedia` 时显示迷你横幅——左侧 56dp 圆形封面（无封面显示音符图标）+ 歌名/歌手，右侧 44dp 圆形描边播放/暂停按钮 + 下一首按钮；手势区（封面+文字）用 `awaitEachGesture + awaitFirstDown(requireUnconsumed=false)` 单手势检测器：松手时 `totalDy >= 24dp 且纵向为主`（下滑）或位移 `< 24px`（点击）→ `onOpenDetail()`；右侧按钮各自 `clickable` 互不干扰
   - 进入详情三方式：点横幅 / 下滑横幅 / `audioPlay` 判断 `nowPlaying.currentTrackId == track.id && hasMedia` → `onOpenPlayer()`
 - **M30 视频根页去掉「添加视频」**：删除视频根页 FAB 列的「添加视频」ExtendedFAB 与仅用于它的 `videoPicker` launcher（`importVideos(uris)` 无播放单参数路径不再从界面调用）；视频统一在具体播放单详情内通过「添加视频」（`videoPickerForPlaylist` → `importVideos(uris, addToVideoPlaylistId)`）添加；视频根页空提示同步改为「新建播放单 → 进入播放单后用添加视频」
+- **M31 视频显示设置**：新增 `VideoDisplaySettings`（cover/duration/bitrate/format + all 总开关 + anySubInfo）与 `VideoDisplayStore`（DataStore `video_display` 持久化）；`LibraryViewModel` 新增 `videoDisplay` StateFlow + `setVideoDisplayAll` + `updateVideoDisplay`（构造加 `videoDisplayStore` 参数，MainActivity 创建）；`VideoPlaylistDetailTab` 头部加 Tune 图标（`onOpenDisplaySettings`）打开 `VideoDisplaySettingsDialog`；`TrackRow` 新增 `videoDisplay` 参数（封面/副信息按视频设置显示），`videoSubInfo()` 按开关拼「时长 · 码率 · 格式」；`RecentVideosTab` 同样应用

@@ -58,7 +58,8 @@ fun XPlayerApp() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val repo = remember { MediaRepository.get(context) }
     val displayStore = remember { SongDisplayStore.get(context) }
-    val libraryVm = remember { LibraryViewModel(repo, displayStore) }
+    val videoDisplayStore = remember { io.github.xyxio.xplayer.data.prefs.VideoDisplayStore.get(context) }
+    val libraryVm = remember { LibraryViewModel(repo, displayStore, videoDisplayStore) }
     val playerVm = remember { PlayerViewModel(context, repo) }
     val videoVm = remember { VideoPlayerViewModel(context) }
 

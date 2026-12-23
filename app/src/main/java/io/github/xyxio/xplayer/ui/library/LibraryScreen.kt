@@ -86,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import io.github.xyxio.xplayer.data.db.MediaTrack
 import io.github.xyxio.xplayer.data.db.PlaylistWithCount
 import io.github.xyxio.xplayer.data.prefs.SongDisplaySettings
+import io.github.xyxio.xplayer.data.prefs.VideoDisplaySettings
 import io.github.xyxio.xplayer.data.repo.MediaRepository
 import io.github.xyxio.xplayer.domain.MediaKind
 import io.github.xyxio.xplayer.playback.PlaybackUi
@@ -127,6 +128,7 @@ fun LibraryScreen(
     val selectedPlaylistName by viewModel.selectedPlaylistName.collectAsState()
     val importState by viewModel.importState.collectAsState()
     val display by viewModel.display.collectAsState()
+    val videoDisplay by viewModel.videoDisplay.collectAsState()
     val videoPlaylists by viewModel.videoPlaylists.collectAsState()
     val selectedVideoPlaylist by viewModel.selectedVideoPlaylist.collectAsState()
     val videoPlaylistSongs by viewModel.videoPlaylistSongs.collectAsState()
@@ -174,6 +176,7 @@ fun LibraryScreen(
     var deleteTarget by remember { mutableStateOf<PlaylistWithCount?>(null) }
     var deleteSongTarget by remember { mutableStateOf<MediaTrack?>(null) }
     var showDisplaySettings by remember { mutableStateOf(false) }
+    var showVideoDisplaySettings by remember { mutableStateOf(false) }
     // 视频播放单 / 最近播放 弹窗状态
     var showCreateVideoPlaylist by remember { mutableStateOf(false) }
     var pendingVideoTracks by remember { mutableStateOf<List<MediaTrack>>(emptyList()) }
@@ -387,12 +390,15 @@ fun LibraryScreen(
                     else -> when {
                         inRecentVideos -> RecentVideosTab(
                             videos = recentVideos,
+                            display = videoDisplay,
                             onBack = { viewModel.closeRecentVideos() },
                             onPlay = { list, idx -> onPlay(list, idx) },
                         )
                         inVideoDetail -> VideoPlaylistDetailTab(
                             name = selectedVideoPlaylistName,
                             videos = videoPlaylistSongs,
+                            display = videoDisplay,
+                            onOpenDisplaySettings = { showVideoDisplaySettings = true },
                             onBack = { viewModel.closeVideoPlaylist() },
                             onPlay = { list, idx -> onPlay(list, idx) },
                             onRemove = { track -> viewModel.removeFromVideoPlaylist(selectedVideoPlaylist!!, track.id) },
@@ -418,6 +424,15 @@ fun LibraryScreen(
             onToggleAll = { viewModel.setDisplayAll(it) },
             onUpdate = { transform -> viewModel.updateDisplay(transform) },
             onDismiss = { showDisplaySettings = false },
+        )
+    }
+
+    if (showVideoDisplaySettings) {
+        VideoDisplaySettingsDialog(
+            settings = videoDisplay,
+            onToggleAll = { viewModel.setVideoDisplayAll(it) },
+            onUpdate = { transform -> viewModel.updateVideoDisplay(transform) },
+            onDismiss = { showVideoDisplaySettings = false },
         )
     }
 
@@ -652,6 +667,7 @@ private fun RowSeparator() {
 private fun TrackRow(
     track: MediaTrack,
     display: SongDisplaySettings = SongDisplaySettings.DEFAULTS,
+    videoDisplay: VideoDisplaySettings = VideoDisplaySettings.DEFAULTS,
     isAudioRow: Boolean = true,
     /** 列表序号（从 1 开始）；null = 不显示序号 */
     index: Int? = null,
@@ -661,8 +677,8 @@ private fun TrackRow(
     trailing: @Composable () -> Unit = {},
 ) {
     val isAudio = isAudioRow && track.kind == MediaKind.AUDIO.value
-    val showCover = !isAudio || display.cover
-    val showSub = if (isAudio) display.anySubInfo else true
+    val showCover = if (isAudio) display.cover else videoDisplay.cover
+    val showSub = if (isAudio) display.anySubInfo else videoDisplay.anySubInfo
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth()
@@ -692,7 +708,7 @@ private fun TrackRow(
                 overflow = TextOverflow.Ellipsis,
             )
             if (showSub) {
-                val sub = subInfo(track, if (isAudio) display else null)
+                val sub = if (isAudio) subInfo(track, display) else videoSubInfo(track, videoDisplay)
                 if (sub.isNotEmpty()) {
                     Text(
                         sub,
@@ -722,6 +738,13 @@ private fun subInfo(track: MediaTrack, display: SongDisplaySettings?): String {
         if (d.format) formatLabel(track.mimeType, track.filePath)?.let { add(it) }
     }.joinToString(" · ")
 }
+
+/** 视频副信息拼接：时长 · 码率 · 格式（按视频显示设置开关） */
+private fun videoSubInfo(track: MediaTrack, display: VideoDisplaySettings): String = buildList {
+    if (display.duration) add(formatDuration(track.durationMs))
+    if (display.bitrate) track.bitrate.takeIf { it > 0 }?.let { add("${it / 1000}kbps") }
+    if (display.format) formatLabel(track.mimeType, track.filePath)?.let { add(it) }
+}.joinToString(" · ")
 
 /** 封面缩略图：有内嵌封面用 Coil 加载真实图片，否则显示占位音符图标 */
 @Composable
@@ -971,6 +994,56 @@ private fun SongDisplaySettingsDialog(
                     onUpdate { it.copy(bitrate = on) }
                 }
                 DisplayToggleRow("格式", "如 MP3 / FLAC / M4A", settings.format) { on ->
+                    onUpdate { it.copy(format = on) }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("完成") } },
+    )
+}
+
+/**
+ * 视频显示设置面板：总开关「全部显示」+ 四个单项开关；标题固定显示不可关。
+ * 改动即时生效并持久化（DataStore）。
+ */
+@Composable
+private fun VideoDisplaySettingsDialog(
+    settings: VideoDisplaySettings,
+    onToggleAll: (Boolean) -> Unit,
+    onUpdate: ((VideoDisplaySettings) -> VideoDisplaySettings) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("视频显示设置") },
+        text = {
+            Column {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("全部显示", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "关闭后只显示标题",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = settings.all, onCheckedChange = onToggleAll)
+                }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                DisplayToggleRow("标题", "始终显示，不可关闭", checked = true, enabled = false, onChange = {})
+                DisplayToggleRow("封面", "视频缩略图（无封面显示播放图标）", settings.cover) { on ->
+                    onUpdate { it.copy(cover = on) }
+                }
+                DisplayToggleRow("时长", null, settings.duration) { on ->
+                    onUpdate { it.copy(duration = on) }
+                }
+                DisplayToggleRow("码率", null, settings.bitrate) { on ->
+                    onUpdate { it.copy(bitrate = on) }
+                }
+                DisplayToggleRow("格式", "如 MP4 / MKV / WEBM", settings.format) { on ->
                     onUpdate { it.copy(format = on) }
                 }
             }
@@ -1354,6 +1427,8 @@ private fun VideoPlaylistListTab(
 private fun VideoPlaylistDetailTab(
     name: String,
     videos: List<MediaTrack>,
+    display: VideoDisplaySettings = VideoDisplaySettings.DEFAULTS,
+    onOpenDisplaySettings: () -> Unit = {},
     onBack: () -> Unit,
     onPlay: (List<MediaTrack>, Int) -> Unit,
     onRemove: (MediaTrack) -> Unit,
@@ -1380,6 +1455,14 @@ private fun VideoPlaylistDetailTab(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            // 视频显示设置入口（与歌曲显示设置同款 Tune 图标）
+            IconButton(onClick = onOpenDisplaySettings) {
+                Icon(
+                    Icons.Default.Tune,
+                    contentDescription = "视频显示设置",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         HorizontalDivider()
         if (videos.isEmpty()) {
@@ -1397,6 +1480,7 @@ private fun VideoPlaylistDetailTab(
                     val video = byId[id] ?: return@itemsIndexed
                     TrackRow(
                         track = video,
+                        videoDisplay = display,
                         isAudioRow = false,
                         isDragging = reorder.draggingIndex == i,
                         onClick = { onPlay(videos, i) },
@@ -1426,6 +1510,7 @@ private fun VideoPlaylistDetailTab(
 @Composable
 private fun RecentVideosTab(
     videos: List<MediaTrack>,
+    display: VideoDisplaySettings = VideoDisplaySettings.DEFAULTS,
     onBack: () -> Unit,
     onPlay: (List<MediaTrack>, Int) -> Unit,
 ) {
@@ -1460,6 +1545,7 @@ private fun RecentVideosTab(
                 itemsIndexed(videos, key = { _, v -> v.id }) { i, video ->
                     TrackRow(
                         track = video,
+                        videoDisplay = display,
                         isAudioRow = false,
                         onClick = { onPlay(videos, i) },
                     )
