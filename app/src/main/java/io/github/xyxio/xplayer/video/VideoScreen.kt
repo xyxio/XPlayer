@@ -3,6 +3,8 @@ package io.github.xyxio.xplayer.video
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
@@ -37,6 +39,7 @@ import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -67,6 +70,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -107,6 +111,9 @@ fun VideoScreen(
     var showSubtitlePanel by remember { mutableStateOf(false) }
     var showSpeedPanel by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    // 横竖屏切换：当前是否横屏（Configuration.orientation）
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     // 手势累计量：pointerInput 闭包内局部可变状态
     val gesture = remember { GestureState() }
     // 倍速条在屏幕上的位置/宽度（长按后滑动按倍速条轨道映射倍速）
@@ -138,7 +145,11 @@ fun VideoScreen(
     }
 
     DisposableEffect(Unit) {
-        onDispose { viewModel.release() }
+        onDispose {
+            viewModel.release()
+            // 退出视频页时恢复默认方向（媒体库等页面保持竖屏/系统默认）
+            runCatching { findActivity(context)?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+        }
     }
 
     BoxWithConstraints(
@@ -320,6 +331,21 @@ fun VideoScreen(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                             )
                         }
+                    }
+                    // 横竖屏切换：竖屏 → 横屏，横屏 → 竖屏
+                    IconButton(onClick = {
+                        val activity = findActivity(context)
+                        activity?.requestedOrientation = if (isLandscape) {
+                            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                        } else {
+                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        }
+                    }) {
+                        Icon(
+                            Icons.Default.ScreenRotation,
+                            contentDescription = if (isLandscape) "切换为竖屏" else "切换为横屏",
+                            tint = Color.White,
+                        )
                     }
                     // 夜间模式开关
                     IconButton(onClick = { viewModel.toggleNightMode() }) {
@@ -789,4 +815,14 @@ private fun adjustWindowBrightness(context: Context, delta: Float) {
         }
         ctx = ctx.baseContext
     }
+}
+
+/** 从 Context 链里找到宿主 Activity（用于设置屏幕方向） */
+private fun findActivity(context: Context): Activity? {
+    var ctx: Context = context
+    while (ctx is ContextWrapper) {
+        if (ctx is Activity) return ctx
+        ctx = ctx.baseContext
+    }
+    return null
 }

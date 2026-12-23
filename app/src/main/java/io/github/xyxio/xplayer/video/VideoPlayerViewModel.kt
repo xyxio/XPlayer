@@ -173,7 +173,19 @@ class VideoPlayerViewModel(private val appContext: Context) {
     }
 
     fun resizeSurface(width: Int, height: Int) {
-        mpv?.setPropertyString("android-surface-size", "${width}x$height")
+        val m = mpv ?: return
+        val ret = m.setPropertyString("android-surface-size", "${width}x$height")
+        // 暂停或已播完（EOF，停在最后一帧）时 mpv 不会自动按新尺寸重绘画面，旋转后会错位/留黑；
+        // 主动 seek 到当前位置触发一次重绘（EOF 时 seek 到结尾前 50ms，保持停在最后一帧附近）
+        val paused = runCatching { m.getPropertyBoolean("pause") ?: false }.getOrDefault(false)
+        val eof = runCatching { m.getPropertyBoolean("eof-reached") ?: false }.getOrDefault(false)
+        if (ret == 0 && (paused || eof)) {
+            val pos = runCatching { m.getPropertyDouble("time-pos") ?: 0.0 }.getOrDefault(0.0)
+            val dur = runCatching { m.getPropertyDouble("duration") ?: 0.0 }.getOrDefault(0.0)
+            val target = if (eof && dur > 0.1) (dur - 0.05).coerceAtLeast(0.0) else pos
+            m.command("seek", target.toString(), "absolute+exact")
+            if (!eof) m.setPropertyBoolean("pause", true)
+        }
     }
 
     fun detachSurface() {
