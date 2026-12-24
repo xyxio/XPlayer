@@ -175,6 +175,12 @@ class LibraryViewModel(
         viewModelScope.launch { repo.removeFromPlaylist(playlistId, trackId) }
     }
 
+    /** 多选批量移出歌单/播放单（仅移出关联，不删除曲库条目与原文件） */
+    fun removeFromPlaylistBatch(playlistId: Long, trackIds: List<Long>) {
+        if (trackIds.isEmpty()) return
+        viewModelScope.launch { repo.removeFromPlaylist(playlistId, trackIds) }
+    }
+
     // ---------- 拖拽排序 ----------
     /** 歌单/视频播放单列表重排 */
     fun reorderPlaylists(ids: List<Long>) { viewModelScope.launch { repo.reorderPlaylists(ids) } }

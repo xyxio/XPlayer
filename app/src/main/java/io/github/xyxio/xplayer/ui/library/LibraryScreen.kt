@@ -3,6 +3,7 @@ package io.github.xyxio.xplayer.ui.library
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +33,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -43,6 +46,8 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -54,6 +59,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -61,6 +67,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -73,6 +80,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -94,7 +102,27 @@ import io.github.xyxio.xplayer.playback.PlayerViewModel
 import io.github.xyxio.xplayer.ui.formatDuration
 import io.github.xyxio.xplayer.ui.formatLabel
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.launch
 import java.io.File
+
+/**
+ * 列表多选状态（歌单详情 / 视频播放单详情共用一套）：
+ * - [active] 是否处于多选模式；
+ * - [ids] 当前选中的曲目 id 集合。
+ * 进入/退出详情页或切换 音乐/视频 时由 LibraryScreen 的 LaunchedEffect 自动退出并清空。
+ */
+private class SelectionState {
+    var active by mutableStateOf(false)
+    var ids by mutableStateOf<Set<Long>>(emptySet())
+    fun enter(firstId: Long? = null) {
+        active = true
+        ids = if (firstId != null) setOf(firstId) else emptySet()
+    }
+    fun toggle(id: Long) { ids = if (id in ids) ids - id else ids + id }
+    fun setAll(all: Set<Long>) { ids = all }
+    fun clear() { ids = emptySet() }
+    fun exit() { active = false; ids = emptySet() }
+}
 
 @Composable
 fun LibraryScreen(
@@ -189,6 +217,13 @@ fun LibraryScreen(
     var videoRemoveTarget by remember { mutableStateOf<Pair<Long, MediaTrack>?>(null) }
     // 「添加歌曲 / 添加视频」方式选择弹窗：true = 选文件，false = 选文件夹
     var showAddMediaDialog by remember { mutableStateOf(false) }
+    // ---------- 批量多选（歌单详情 / 视频播放单详情） ----------
+    val scope = rememberCoroutineScope()
+    val selection = remember { SelectionState() }
+    var batchRemoveTracks by remember { mutableStateOf<List<MediaTrack>?>(null) }
+    var batchAddTracks by remember { mutableStateOf<List<MediaTrack>?>(null) }
+    // 离开详情页 / 切换音乐视频时退出多选
+    LaunchedEffect(kind, selectedPlaylist, selectedVideoPlaylist) { selection.exit() }
 
     // 播放单内部「导入视频并加入播放单」：选完后导入，再把这些视频加入当前播放单
     val videoPickerForPlaylist = rememberLauncherForActivityResult(
@@ -229,13 +264,15 @@ fun LibraryScreen(
     androidx.activity.compose.BackHandler(enabled = !isAudio && inVideoDetail) {
         viewModel.closeVideoPlaylist()
     }
+    // 多选模式：系统返回键先退出多选（后声明的 BackHandler 优先）
+    androidx.activity.compose.BackHandler(enabled = selection.active) { selection.exit() }
 
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         // 底部迷你播放条：仅音乐侧且已有正在播放的歌曲时显示（点歌曲后在横幅里播放，而不是直接进详情页）
         bottomBar = {
-            if (isAudio && nowPlaying.hasMedia && playerVm != null) {
+            if (isAudio && nowPlaying.hasMedia && playerVm != null && !selection.active) {
                 MiniPlayerBar(
                     ui = nowPlaying,
                     coverPath = miniCoverPath,
@@ -246,6 +283,7 @@ fun LibraryScreen(
             }
         },
         floatingActionButton = {
+            if (!selection.active) {
             when {
                 isAudio && selectedPlaylist == null -> ExtendedFloatingActionButton(
                     onClick = { showCreatePlaylist = true },
@@ -280,6 +318,7 @@ fun LibraryScreen(
                     icon = { Icon(Icons.Default.Add, contentDescription = null) },
                     text = { Text("添加视频") },
                 )
+            }
             }
         },
     ) { padding ->
@@ -344,6 +383,15 @@ fun LibraryScreen(
                                 onPlay = audioPlay,
                                 onRemove = { track -> viewModel.removeFromPlaylist(pid, track.id) },
                                 onReorder = { ids -> viewModel.reorderPlaylistSongs(pid, ids) },
+                                selectionMode = selection.active,
+                                selectedIds = selection.ids,
+                                onEnterSelection = { id -> selection.enter(id) },
+                                onToggleSelect = { id -> selection.toggle(id) },
+                                onSelectAll = { selection.setAll(playlistSongs.map { it.id }.toSet()) },
+                                onClearSelection = { selection.clear() },
+                                onExitSelection = { selection.exit() },
+                                onBatchRemove = { tracks -> batchRemoveTracks = tracks },
+                                onBatchAdd = { tracks -> batchAddTracks = tracks },
                             )
                         }
                     }
@@ -364,6 +412,15 @@ fun LibraryScreen(
                             onPlay = { list, idx -> onPlay(list, idx) },
                             onRemove = { track -> videoRemoveTarget = selectedVideoPlaylist!! to track },
                             onReorder = { ids -> viewModel.reorderPlaylistSongs(selectedVideoPlaylist!!, ids) },
+                            selectionMode = selection.active,
+                            selectedIds = selection.ids,
+                            onEnterSelection = { id -> selection.enter(id) },
+                            onToggleSelect = { id -> selection.toggle(id) },
+                            onSelectAll = { selection.setAll(videoPlaylistSongs.map { it.id }.toSet()) },
+                            onClearSelection = { selection.clear() },
+                            onExitSelection = { selection.exit() },
+                            onBatchRemove = { tracks -> batchRemoveTracks = tracks },
+                            onBatchAdd = { tracks -> batchAddTracks = tracks },
                         )
                         else -> VideoPlaylistListTab(
                             playlists = videoPlaylists,
@@ -587,6 +644,72 @@ fun LibraryScreen(
             },
         )
     }
+
+    // ---------- 批量操作：移出歌单 / 播放单（二次确认） ----------
+    batchRemoveTracks?.let { tracks ->
+        val video = !isAudio
+        AlertDialog(
+            onDismissRequest = { batchRemoveTracks = null },
+            title = { Text(if (video) "移出播放单" else "移出歌单") },
+            text = {
+                Text(
+                    if (video) "确定将选中的 ${tracks.size} 个视频从播放单「${selectedVideoPlaylistName}」中移出吗？\n不会删除手机里的原视频文件。"
+                    else "确定将选中的 ${tracks.size} 首歌曲从歌单「${selectedPlaylistName}」中移出吗？\n不会删除手机里的原文件。",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val pid = if (video) selectedVideoPlaylist else selectedPlaylist
+                    batchRemoveTracks = null
+                    if (pid != null) {
+                        viewModel.removeFromPlaylistBatch(pid, tracks.map { it.id })
+                        selection.exit()
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                if (video) "已移出 ${tracks.size} 个视频" else "已移出 ${tracks.size} 首歌曲",
+                            )
+                        }
+                    }
+                }) { Text("移出") }
+            },
+            dismissButton = { TextButton(onClick = { batchRemoveTracks = null }) { Text("取消") } },
+        )
+    }
+
+    // ---------- 批量操作：添加到其他歌单 / 播放单（或新建并添加） ----------
+    batchAddTracks?.let { tracks ->
+        val video = !isAudio
+        val currentId = if (video) selectedVideoPlaylist else selectedPlaylist
+        val all = if (video) videoPlaylists else playlists
+        BatchAddToPlaylistDialog(
+            isVideo = video,
+            count = tracks.size,
+            playlists = all.filter { it.id != currentId },
+            onDismiss = { batchAddTracks = null },
+            onPick = { target ->
+                batchAddTracks = null
+                viewModel.addToPlaylist(target.id, tracks)
+                selection.exit()
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        if (video) "已添加 ${tracks.size} 个视频到「${target.name}」"
+                        else "已添加 ${tracks.size} 首歌曲到「${target.name}」",
+                    )
+                }
+            },
+            onCreateNew = {
+                batchAddTracks = null
+                selection.exit()
+                if (video) {
+                    pendingVideoTracks = tracks
+                    showCreateVideoPlaylist = true
+                } else {
+                    pendingAddTracks = tracks
+                    showCreatePlaylist = true
+                }
+            },
+        )
+    }
 }
 
 /** 行间细分隔线：左右缩进对齐文字，歌曲/视频列表用，避免行与行糊成一片 */
@@ -613,20 +736,41 @@ private fun TrackRow(
     index: Int? = null,
     /** 正在被拖动排序（背景高亮提示） */
     isDragging: Boolean = false,
+    /** 多选模式：行首显示 Checkbox（替代序号），点击行 = 切换选中 */
+    selectionMode: Boolean = false,
+    /** 当前行是否被选中（多选模式） */
+    selected: Boolean = false,
+    /** 长按行（非多选模式下用于进入多选并选中该行） */
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
     trailing: @Composable () -> Unit = {},
 ) {
     val isAudio = isAudioRow && track.kind == MediaKind.AUDIO.value
     val showCover = if (isAudio) display.cover else videoDisplay.cover
     val showSub = if (isAudio) display.anySubInfo else videoDisplay.anySubInfo
+    val rowClick = if (onLongClick != null) {
+        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+    } else {
+        Modifier.clickable(onClick = onClick)
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth()
-            .background(if (isDragging) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else Color.Transparent)
-            .clickable(onClick = onClick)
+            .background(
+                if (isDragging || selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else Color.Transparent,
+            )
+            .then(rowClick)
             .padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
     ) {
-        if (index != null) {
+        if (selectionMode) {
+            // 多选模式：行首 Checkbox（点击整行即可切换；这里 onCheckedChange = null 由行处理点击）
+            Checkbox(
+                checked = selected,
+                onCheckedChange = null,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+        } else if (index != null) {
             Text(
                 "$index",
                 style = MaterialTheme.typography.titleMedium,
@@ -851,35 +995,74 @@ private fun PlaylistDetailTab(
     onPlay: (List<MediaTrack>, Int) -> Unit,
     onRemove: (MediaTrack) -> Unit,
     onReorder: (List<Long>) -> Unit = {},
+    selectionMode: Boolean = false,
+    selectedIds: Set<Long> = emptySet(),
+    onEnterSelection: (Long?) -> Unit = {},
+    onToggleSelect: (Long) -> Unit = {},
+    onSelectAll: () -> Unit = {},
+    onClearSelection: () -> Unit = {},
+    onExitSelection: () -> Unit = {},
+    onBatchRemove: (List<MediaTrack>) -> Unit = {},
+    onBatchAdd: (List<MediaTrack>) -> Unit = {},
 ) {
+    val selectedTracks = songs.filter { it.id in selectedIds }
+    val allSelected = songs.isNotEmpty() && selectedTracks.size == songs.size
     Column(Modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 4.dp),
+            Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回歌单列表")
-            }
-            Text(
-                name.ifEmpty { "歌单" },
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                "${songs.size} 首",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            // 歌曲显示设置入口（与视频播放单详情同款 Tune 图标，位置对称）
-            IconButton(onClick = onOpenDisplaySettings) {
-                Icon(
-                    Icons.Default.Tune,
-                    contentDescription = "歌曲显示设置",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            if (selectionMode) {
+                // 多选模式顶栏：关闭多选 + 已选数量 + 全选/取消全选
+                IconButton(onClick = onExitSelection) {
+                    Icon(Icons.Default.Close, contentDescription = "退出多选")
+                }
+                Text(
+                    "已选 ${selectedTracks.size} 项",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
+                TextButton(onClick = { if (allSelected) onClearSelection() else onSelectAll() }) {
+                    Text(if (allSelected) "取消全选" else "全选")
+                }
+            } else {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回歌单列表")
+                }
+                Text(
+                    name.ifEmpty { "歌单" },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    "${songs.size} 首",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                // 多选入口（列表非空时显示；也可长按任意歌曲行进入并选中该行）
+                if (songs.isNotEmpty()) {
+                    IconButton(onClick = { onEnterSelection(null) }) {
+                        Icon(
+                            Icons.Default.Checklist,
+                            contentDescription = "多选",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                // 歌曲显示设置入口（与视频播放单详情同款 Tune 图标，位置对称）
+                IconButton(onClick = onOpenDisplaySettings) {
+                    Icon(
+                        Icons.Default.Tune,
+                        contentDescription = "歌曲显示设置",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
         HorizontalDivider()
@@ -890,35 +1073,58 @@ private fun PlaylistDetailTab(
             val rowHeightPx = with(density) { 76.dp.toPx() }
             val reorder = rememberReorderState(songs.map { it.id }, rowHeightPx, onReorder)
             val byId = songs.associateBy { it.id }
-            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(top = 4.dp, bottom = if (selectionMode) 12.dp else 96.dp),
+            ) {
                 itemsIndexed(reorder.displayIds, key = { _, id -> id }) { i, id ->
                     val track = byId[id] ?: return@itemsIndexed
-                    ReorderItem(reorder, i) {
+                    if (selectionMode) {
+                        // 多选模式：行首 Checkbox，点整行切换选中；不显示拖拽手柄/删除按钮
                         TrackRow(
                             track = track,
                             display = display,
-                            index = i + 1,
-                            isDragging = reorder.draggingIndex == i,
-                            onClick = { onPlay(songs, songs.indexOf(track)) },
-                            trailing = {
-                                IconButton(onClick = { onRemove(track) }) {
-                                    Icon(
-                                        Icons.Default.Delete,
-                                        contentDescription = "移出歌单",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                DragHandle(
-                                    onDragStart = { reorder.onDragStart(i) },
-                                    onDrag = { dy -> reorder.onDrag(dy) },
-                                    onDragEnd = { reorder.onDragEnd() },
-                                )
-                            },
+                            selectionMode = true,
+                            selected = track.id in selectedIds,
+                            onClick = { onToggleSelect(track.id) },
                         )
+                    } else {
+                        ReorderItem(reorder, i) {
+                            TrackRow(
+                                track = track,
+                                display = display,
+                                index = i + 1,
+                                isDragging = reorder.draggingIndex == i,
+                                onLongClick = { onEnterSelection(track.id) },
+                                onClick = { onPlay(songs, songs.indexOf(track)) },
+                                trailing = {
+                                    IconButton(onClick = { onRemove(track) }) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = "移出歌单",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    DragHandle(
+                                        onDragStart = { reorder.onDragStart(i) },
+                                        onDrag = { dy -> reorder.onDrag(dy) },
+                                        onDragEnd = { reorder.onDragEnd() },
+                                    )
+                                },
+                            )
+                        }
                     }
                     if (i < reorder.displayIds.lastIndex) RowSeparator()
                 }
             }
+        }
+        if (selectionMode) {
+            SelectionActionBar(
+                isVideo = false,
+                enabled = selectedTracks.isNotEmpty(),
+                onAddToOther = { onBatchAdd(selectedTracks) },
+                onRemove = { onBatchRemove(selectedTracks) },
+            )
         }
     }
 }
@@ -1444,35 +1650,74 @@ private fun VideoPlaylistDetailTab(
     onPlay: (List<MediaTrack>, Int) -> Unit,
     onRemove: (MediaTrack) -> Unit,
     onReorder: (List<Long>) -> Unit = {},
+    selectionMode: Boolean = false,
+    selectedIds: Set<Long> = emptySet(),
+    onEnterSelection: (Long?) -> Unit = {},
+    onToggleSelect: (Long) -> Unit = {},
+    onSelectAll: () -> Unit = {},
+    onClearSelection: () -> Unit = {},
+    onExitSelection: () -> Unit = {},
+    onBatchRemove: (List<MediaTrack>) -> Unit = {},
+    onBatchAdd: (List<MediaTrack>) -> Unit = {},
 ) {
+    val selectedTracks = videos.filter { it.id in selectedIds }
+    val allSelected = videos.isNotEmpty() && selectedTracks.size == videos.size
     Column(Modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 4.dp),
+            Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回播放单列表")
-            }
-            Text(
-                name.ifEmpty { "播放单" },
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                "${videos.size} 个",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            // 视频显示设置入口（与歌曲显示设置同款 Tune 图标）
-            IconButton(onClick = onOpenDisplaySettings) {
-                Icon(
-                    Icons.Default.Tune,
-                    contentDescription = "视频显示设置",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            if (selectionMode) {
+                // 多选模式顶栏：关闭多选 + 已选数量 + 全选/取消全选（与歌单详情对称）
+                IconButton(onClick = onExitSelection) {
+                    Icon(Icons.Default.Close, contentDescription = "退出多选")
+                }
+                Text(
+                    "已选 ${selectedTracks.size} 项",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
+                TextButton(onClick = { if (allSelected) onClearSelection() else onSelectAll() }) {
+                    Text(if (allSelected) "取消全选" else "全选")
+                }
+            } else {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回播放单列表")
+                }
+                Text(
+                    name.ifEmpty { "播放单" },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    "${videos.size} 个",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                // 多选入口（列表非空时显示；也可长按任意视频行进入并选中该行）
+                if (videos.isNotEmpty()) {
+                    IconButton(onClick = { onEnterSelection(null) }) {
+                        Icon(
+                            Icons.Default.Checklist,
+                            contentDescription = "多选",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                // 视频显示设置入口（与歌曲显示设置同款 Tune 图标）
+                IconButton(onClick = onOpenDisplaySettings) {
+                    Icon(
+                        Icons.Default.Tune,
+                        contentDescription = "视频显示设置",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
         HorizontalDivider()
@@ -1483,30 +1728,54 @@ private fun VideoPlaylistDetailTab(
             val rowHeightPx = with(density) { 76.dp.toPx() }
             val reorder = rememberReorderState(videos.map { it.id }, rowHeightPx, onReorder)
             val byId = videos.associateBy { it.id }
-            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(top = 4.dp, bottom = if (selectionMode) 12.dp else 96.dp),
+            ) {
                 itemsIndexed(reorder.displayIds, key = { _, id -> id }) { i, id ->
                     val video = byId[id] ?: return@itemsIndexed
-                    ReorderItem(reorder, i) {
+                    if (selectionMode) {
+                        // 多选模式：行首 Checkbox，点整行切换选中；不显示 ⋮ 菜单/拖拽手柄
                         TrackRow(
                             track = video,
                             videoDisplay = display,
                             isAudioRow = false,
-                            isDragging = reorder.draggingIndex == i,
-                            onClick = { onPlay(videos, i) },
-                            trailing = {
-                                // 更多菜单（⋮）：移出播放单等操作（后续可扩展），删除走二次确认
-                                VideoTrackMenu(onRemove = { onRemove(video) })
-                                DragHandle(
-                                    onDragStart = { reorder.onDragStart(i) },
-                                    onDrag = { dy -> reorder.onDrag(dy) },
-                                    onDragEnd = { reorder.onDragEnd() },
-                                )
-                            },
+                            selectionMode = true,
+                            selected = video.id in selectedIds,
+                            onClick = { onToggleSelect(video.id) },
                         )
+                    } else {
+                        ReorderItem(reorder, i) {
+                            TrackRow(
+                                track = video,
+                                videoDisplay = display,
+                                isAudioRow = false,
+                                isDragging = reorder.draggingIndex == i,
+                                onLongClick = { onEnterSelection(video.id) },
+                                onClick = { onPlay(videos, i) },
+                                trailing = {
+                                    // 更多菜单（⋮）：移出播放单等操作（后续可扩展），删除走二次确认
+                                    VideoTrackMenu(onRemove = { onRemove(video) })
+                                    DragHandle(
+                                        onDragStart = { reorder.onDragStart(i) },
+                                        onDrag = { dy -> reorder.onDrag(dy) },
+                                        onDragEnd = { reorder.onDragEnd() },
+                                    )
+                                },
+                            )
+                        }
                     }
                     if (i < reorder.displayIds.lastIndex) RowSeparator()
                 }
             }
+        }
+        if (selectionMode) {
+            SelectionActionBar(
+                isVideo = true,
+                enabled = selectedTracks.isNotEmpty(),
+                onAddToOther = { onBatchAdd(selectedTracks) },
+                onRemove = { onBatchRemove(selectedTracks) },
+            )
         }
     }
 }
@@ -1658,6 +1927,108 @@ private fun AddToVideoPlaylistDialog(
                     Icon(Icons.Default.Add, contentDescription = null)
                     Spacer(Modifier.size(8.dp))
                     Text("新建播放单并添加")
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    )
+}
+
+/**
+ * 多选模式底部操作栏（歌单详情 / 播放单详情共用，对称）：
+ * [添加到歌单/播放单]（把选中项追加到另一个歌单/播放单） + [移出歌单/播放单]（二次确认后批量移出）。
+ */
+@Composable
+private fun SelectionActionBar(
+    isVideo: Boolean,
+    enabled: Boolean,
+    onAddToOther: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 3.dp) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedButton(
+                onClick = onAddToOther,
+                enabled = enabled,
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.PlaylistAdd,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(if (isVideo) "添加到播放单" else "添加到歌单")
+            }
+            Button(
+                onClick = onRemove,
+                enabled = enabled,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                ),
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (isVideo) "移出播放单" else "移出歌单")
+            }
+        }
+    }
+}
+
+/**
+ * 批量「添加到其他歌单 / 播放单」选择弹窗：只列出同类且非当前的目标（歌单列表或视频播放单列表）；
+ * 也可以「新建歌单/播放单并添加」把选中的多个条目放到一个新列表里。
+ */
+@Composable
+private fun BatchAddToPlaylistDialog(
+    isVideo: Boolean,
+    count: Int,
+    playlists: List<PlaylistWithCount>,
+    onDismiss: () -> Unit,
+    onPick: (PlaylistWithCount) -> Unit,
+    onCreateNew: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (isVideo) "添加到播放单" else "添加到歌单") },
+        text = {
+            Column {
+                Text(
+                    if (isVideo) "将选中的 $count 个视频添加到：" else "将选中的 $count 首歌曲添加到：",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                if (playlists.isEmpty()) {
+                    Text(
+                        if (isVideo) "还没有其他播放单，先新建一个吧" else "还没有其他歌单，先新建一个吧",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
+                        playlists.forEach { pl ->
+                            ListItem(
+                                headlineContent = { Text(pl.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                supportingContent = {
+                                    Text(if (isVideo) "${pl.count} 个视频" else "${pl.count} 首")
+                                },
+                                modifier = Modifier.clickable { onPick(pl) },
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                TextButton(onClick = onCreateNew, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.Add, contentDescription = null)
+                    Spacer(Modifier.size(8.dp))
+                    Text(if (isVideo) "新建播放单并添加" else "新建歌单并添加")
                 }
             }
         },

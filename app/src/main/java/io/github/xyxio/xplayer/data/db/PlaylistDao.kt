@@ -89,6 +89,10 @@ interface PlaylistDao {
     @Query("DELETE FROM playlist_song WHERE playlistId = :playlistId AND trackId = :trackId")
     suspend fun removeSong(playlistId: Long, trackId: Long)
 
+    /** 批量移出歌单/播放单（多选后一次移除多个条目） */
+    @Query("DELETE FROM playlist_song WHERE playlistId = :playlistId AND trackId IN (:trackIds)")
+    suspend fun removeSongs(playlistId: Long, trackIds: List<Long>)
+
     @Query("DELETE FROM playlist_song WHERE trackId = :trackId")
     suspend fun removeTrackEverywhere(trackId: Long)
 

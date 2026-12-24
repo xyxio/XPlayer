@@ -280,6 +280,11 @@ class MediaRepository private constructor(private val context: Context) {
     suspend fun removeFromPlaylist(playlistId: Long, trackId: Long) =
         playlistDao.removeSong(playlistId, trackId)
 
+    /** 批量移出歌单/播放单：只删 playlist_song 关联，不动曲库条目与原文件 */
+    suspend fun removeFromPlaylist(playlistId: Long, trackIds: List<Long>) {
+        if (trackIds.isNotEmpty()) playlistDao.removeSongs(playlistId, trackIds)
+    }
+
     // ---------- 拖拽排序 ----------
     /** 歌单/视频播放单列表按传入顺序重排 */
     suspend fun reorderPlaylists(ids: List<Long>) = playlistDao.reorder(ids)
