@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1~M37 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮、M31 视频显示设置、M32 视频行更多菜单+移出确认、M33 返回音乐侧逻辑修正、M34 横竖屏切换、M35 对称导航+文件夹添加、M36 自动横竖屏+状态栏避让+空态精简、M37 视频控制栏单行透明重做 均装机验证）· 最后更新 2026-12-24
+> 状态：M1~M38 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮、M31 视频显示设置、M32 视频行更多菜单+移出确认、M33 返回音乐侧逻辑修正、M34 横竖屏切换、M35 对称导航+文件夹添加、M36 自动横竖屏+状态栏避让+空态精简、M37 视频控制栏单行透明重做、M38 视频播放页返回键修复 均装机验证）· 最后更新 2026-12-24
 
 ## 1. 目标与边界
 
@@ -187,3 +187,8 @@ MediaTrack.coverPath  String?  // 内嵌封面缓存绝对路径（filesDir/cove
   - `VideoProgressBar`：`Canvas` 自绘 3dp 半透明白轨 `0x66FFFFFF` + 白色已播放段 + 4.5dp 白圆点；`detectTapGestures` 点击按 x 比例 `viewModel.seekToFraction(fraction)`；`detectHorizontalDragGestures` 拖动时仅更新本地 `dragFraction`，松手再 `onSeek`；`formatBarTime(ms)` 输出两位分钟 `00:03`（>1h 为 `h:mm:ss`）
   - `VideoSettingsPanel`（⚙ 打开的「视频设置」底部面板，样式同 FixedSpeedPanel/SubtitlePanel）：`固定倍速` 行（显示当前 `1.0x`，点击 → 关设置面板、开 `FixedSpeedPanel`）、`夜间模式` 行（`Switch(checked=state.nightMode, onCheckedChange=viewModel::setNightMode)`，整行可点）、`字幕` 行（右侧 "AI 字幕" 或 "N 行"，点击 → 关设置面板、开 `SubtitlePanel`）；新增 `showSettingsPanel` 状态；`BackHandler` 的 `anyPanelOpen = showSubtitlePanel || showSpeedPanel || showSettingsPanel`（返回键先关面板；否则 onBackHandled）；`FixedSpeedPanel` 标题图标由 `Forward10` 改为 `Speed`；新增 imports：`Settings`、`Speed`、`KeyboardArrowRight`、`Switch`、`Shadow`
   - 实测（#1 测试设备 1080×1920 / 密度 280，MuMu 安卓 12）：colorbars 自动横屏后底栏为单行透明样式（▶/⏸、细进度条+白点、`00:02/00:10`、⚙、⤢）；点 ⚙ 出「视频设置」面板（固定倍速 1.0x / 夜间模式开关 / 字幕）；选 1.5x 后面板显示 1.5x、返回键关面板回到播放页；夜间模式开关打开画面变暗、开关变蓝，可关回；字幕行打开 AI 字幕面板；点进度条 30% 处 → `00:03/00:10` 且画面更新；拖动到 ~80% → `00:07/00:10`；点画面空白隐藏/显示控制栏正常；竖屏下同样单行显示正常；旋转按钮可切回竖屏
+- **M38 视频播放页返回键回到打开视频前的位置**（取代 M24 在播放页里用 `onBackHandled` 关闭媒体库层级的做法）：
+  - 删除 `VideoScreen` 的 `onBackHandled: () -> Boolean` 参数与 `MainActivity` 中对应 lambda（原逻辑：返回键先 `lib.closeRecentVideos()` / `lib.closeVideoPlaylist()` 并返回 true，导致播放页还在、第一次返回"没反应"，第二次才 `showVideo=false` 落到视频根页）
+  - `VideoScreen` 返回键改为：`val anyPanelOpen = showSubtitlePanel || showSpeedPanel || showSettingsPanel`；`BackHandler(enabled = anyPanelOpen) { 三个面板全部关闭 }`；`BackHandler(enabled = !anyPanelOpen) { onBack() }`
+  - `MainActivity` 只传 `onBack = { showVideo = false }`（顶栏返回箭头与系统返回键同一逻辑）；播放期间 LibraryViewModel 的 `selectedVideoPlaylist` / `showRecentVideos` 保持不变，退出播放页后 `LibraryScreen` 自动回到播放单详情或最近播放列表
+  - 实测（#1）：Misc 详情点 colorbars 播放 → 系统返回键一次 → 回到 Misc 详情；再返回 → 视频根页；视频根页点历史（最近播放）→ 点 colorbars 播放 → 系统返回键一次 → 回到「最近播放」列表；播放中点 ⚙ 开视频设置 → 返回键第一次关面板（仍在播放页）→ 再返回 → 回最近播放列表

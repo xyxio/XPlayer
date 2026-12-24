@@ -95,16 +95,10 @@ fun XPlayerApp() {
     if (showVideo) {
         VideoScreen(
             viewModel = videoVm,
+            // 顶栏返回箭头 / 系统导航返回键：退出播放页，回到打开视频前所在的页面。
+            // 媒体库的 selectedVideoPlaylist / showRecentVideos 状态在播放期间保持不变，
+            // 所以关闭播放页后会自然回到「播放单详情」或「最近播放（历史记录）」列表。
             onBack = { showVideo = false },
-            // 返回键逐级返回：最近播放页 → 播放单详情 → 视频根页（返回 false 才退出视频页）
-            onBackHandled = {
-                val lib = libraryVm
-                when {
-                    lib.showRecentVideos.value -> { lib.closeRecentVideos(); true }
-                    lib.selectedVideoPlaylist.value != null -> { lib.closeVideoPlaylist(); true }
-                    else -> false
-                }
-            },
         )
     } else if (showPlayer) {
         PlayerScreen(viewModel = playerVm, onBack = { showPlayer = false })

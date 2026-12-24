@@ -111,11 +111,6 @@ import java.util.Locale
 fun VideoScreen(
     viewModel: VideoPlayerViewModel,
     onBack: () -> Unit,
-    /**
-     * 返回键层级处理：视频页内还有子层级（最近播放页/播放单详情）时返回 true 并处理返回；
-     * 已在视频根页返回 false，VideoScreen 再退出视频页。
-     */
-    onBackHandled: () -> Boolean = { false },
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val asrState by viewModel.asrState.collectAsStateWithLifecycle()
@@ -148,8 +143,8 @@ fun VideoScreen(
         }
     }
 
-    // 返回键：字幕/倍速面板（本页处理）→ 其余层级（最近播放页/播放单详情）由 onBackHandled
-    // 判定并逐级返回；返回 false = 已在视频根页，才真正退出视频页
+    // 返回键：字幕/倍速/设置面板打开时先关面板；否则退出播放页回到打开视频前所在的页面
+    // （播放单详情 / 最近播放列表由媒体库保留的状态决定，这里不再改动媒体库层级）
     val anyPanelOpen = showSubtitlePanel || showSpeedPanel || showSettingsPanel
     BackHandler(enabled = anyPanelOpen) {
         showSubtitlePanel = false
@@ -157,7 +152,7 @@ fun VideoScreen(
         showSettingsPanel = false
     }
     BackHandler(enabled = !anyPanelOpen) {
-        if (!onBackHandled()) onBack()
+        onBack()
     }
 
     DisposableEffect(Unit) {
