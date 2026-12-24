@@ -6,8 +6,13 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
+import java.text.Collator
+import java.util.Locale
 
 data class PlaylistWithCount(val id: Long, val name: String, val count: Int)
+
+/** 仅用于追加排序时取曲目名称的轻量投影 */
+data class TrackIdTitle(val id: Long, val title: String)
 
 @Dao
 interface PlaylistDao {
@@ -90,9 +95,25 @@ interface PlaylistDao {
     /** 追加到歌单尾部（position = 现有最大 +1） */
     @Transaction
     suspend fun append(playlistId: Long, trackIds: List<Long>, now: Long) {
-        val base = liveCount(playlistId)
-        addSongs(trackIds.mapIndexed { i, tid -> PlaylistSong(playlistId, tid, base + i, now) })
+        if (trackIds.isEmpty()) return
+        // 起始位置取「现有最大 position + 1」（而不是行数）：中途移出过条目后 position 会有空洞，
+        // 用行数做起点可能与已有条目的 position 撞车，导致新追加的条目排到中间。
+        val base = maxSongPosition(playlistId) + 1
+        // 新追加的条目默认按名称排序（按界面显示的名称 title，中文按拼音；重名时保持传入顺序）。
+        val titles = idTitles(trackIds).associate { it.id to it.title }
+        val collator = Collator.getInstance(Locale.CHINA)
+        val sorted = trackIds.withIndex().sortedWith(Comparator { a, b ->
+            val c = collator.compare(titles[a.value].orEmpty(), titles[b.value].orEmpty())
+            if (c != 0) c else a.index.compareTo(b.index)
+        }).map { it.value }
+        addSongs(sorted.mapIndexed { i, tid -> PlaylistSong(playlistId, tid, base + i, now) })
     }
+
+    @Query("SELECT IFNULL(MAX(position), -1) FROM playlist_song WHERE playlistId = :playlistId")
+    suspend fun maxSongPosition(playlistId: Long): Int
+
+    @Query("SELECT id, title FROM media_track WHERE id IN (:ids)")
+    suspend fun idTitles(ids: List<Long>): List<TrackIdTitle>
 
     /** 清理已不存在的曲目关联（扫描同步后调用） */
     @Query("DELETE FROM playlist_song WHERE trackId NOT IN (SELECT id FROM media_track)")
