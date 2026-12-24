@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1~M36 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮、M31 视频显示设置、M32 视频行更多菜单+移出确认、M33 返回音乐侧逻辑修正、M34 横竖屏切换、M35 对称导航+文件夹添加、M36 自动横竖屏+状态栏避让+空态精简 均装机验证）· 最后更新 2026-12-24
+> 状态：M1~M37 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮、M31 视频显示设置、M32 视频行更多菜单+移出确认、M33 返回音乐侧逻辑修正、M34 横竖屏切换、M35 对称导航+文件夹添加、M36 自动横竖屏+状态栏避让+空态精简、M37 视频控制栏单行透明重做 均装机验证）· 最后更新 2026-12-24
 
 ## 1. 目标与边界
 
@@ -180,3 +180,10 @@ MediaTrack.coverPath  String?  // 内嵌封面缓存绝对路径（filesDir/cove
   - `VideoUiState` 新增 `videoLandscape: Boolean?`（按视频帧宽高判断，null=未知时按横屏）与 `autoOrientation: Boolean`；`loadCurrent` 重置 `videoLandscape = null, autoOrientation = true`；`startPolling` 用 `m.getPropertyInt("width")/("height")` 判断 `vw > vh` → `videoLandscape = detectedLandscape ?: 旧值`；新增 `setAutoOrientation(enabled)`，用户手动点旋转按钮时置 false，切到下一个视频恢复 true
   - `VideoScreen`：新增 `LaunchedEffect(state.hasMedia, state.autoOrientation, state.videoLandscape, isLandscape)` → `requestedOrientation = if (videoLandscape ?: true) SENSOR_LANDSCAPE else PORTRAIT`；顶栏 Row 加 `.statusBarsPadding()`；底部控制 Column 加 `.navigationBarsPadding()`；旋转 `IconButton` 从顶栏移到底部控制栏 `Box` 的 `Modifier.align(Alignment.CenterEnd).padding(end = 8.dp)`，点击切换 `PORTRAIT/SENSOR_LANDSCAPE` 并 `viewModel.setAutoOrientation(false)`；顶栏保留：返回 / 标题 / 1.0x 倍速 / 夜间模式 / 字幕
   - `LibraryScreen`：`EmptyHint` 调用去掉操作提示 subtitle（只留 title）——「还没有歌单」「歌单还是空的」「还没有视频播放单」「播放单还是空的」「还没有播放记录」
+- **M37 视频控制栏重做（仿 B 站单行透明样式）**：
+  - `VideoScreen`：顶栏与底部控制栏都去掉 `background(Color(0x66000000))` 蒙层；顶栏只保留「返回 + 标题」（标题用 `Shadow(0xB3000000, Offset(0,1.5), 4f)` 轻阴影保证亮画面上可读），1.0x / 月亮 / 字幕图标移出顶栏
+  - 底部控制栏改单行 Row：`IconButton(togglePause)` + `VideoProgressBar(Modifier.weight(1f).height(40.dp))` + `Text("${formatBarTime(pos)}/${formatBarTime(dur)}", labelMedium, 白字+轻阴影)` + `IconButton(Icons.Default.Settings → showSettingsPanel)`（开时浅蓝）+ `IconButton(Icons.Default.ScreenRotation)`（固定最右，点击 `PORTRAIT` / `SENSOR_LANDSCAPE` 并 `viewModel.setAutoOrientation(false)`）
+  - 删除 `Replay10` / `Forward10` 的 ±10s 按钮（`viewModel.seekBy(±10.0)` 不再由按钮调用，横滑手势等仍用 seekBy）；不实现弹幕
+  - `VideoProgressBar`：`Canvas` 自绘 3dp 半透明白轨 `0x66FFFFFF` + 白色已播放段 + 4.5dp 白圆点；`detectTapGestures` 点击按 x 比例 `viewModel.seekToFraction(fraction)`；`detectHorizontalDragGestures` 拖动时仅更新本地 `dragFraction`，松手再 `onSeek`；`formatBarTime(ms)` 输出两位分钟 `00:03`（>1h 为 `h:mm:ss`）
+  - `VideoSettingsPanel`（⚙ 打开的「视频设置」底部面板，样式同 FixedSpeedPanel/SubtitlePanel）：`固定倍速` 行（显示当前 `1.0x`，点击 → 关设置面板、开 `FixedSpeedPanel`）、`夜间模式` 行（`Switch(checked=state.nightMode, onCheckedChange=viewModel::setNightMode)`，整行可点）、`字幕` 行（右侧 "AI 字幕" 或 "N 行"，点击 → 关设置面板、开 `SubtitlePanel`）；新增 `showSettingsPanel` 状态；`BackHandler` 的 `anyPanelOpen = showSubtitlePanel || showSpeedPanel || showSettingsPanel`（返回键先关面板；否则 onBackHandled）；`FixedSpeedPanel` 标题图标由 `Forward10` 改为 `Speed`；新增 imports：`Settings`、`Speed`、`KeyboardArrowRight`、`Switch`、`Shadow`
+  - 实测（#1 测试设备 1080×1920 / 密度 280，MuMu 安卓 12）：colorbars 自动横屏后底栏为单行透明样式（▶/⏸、细进度条+白点、`00:02/00:10`、⚙、⤢）；点 ⚙ 出「视频设置」面板（固定倍速 1.0x / 夜间模式开关 / 字幕）；选 1.5x 后面板显示 1.5x、返回键关面板回到播放页；夜间模式开关打开画面变暗、开关变蓝，可关回；字幕行打开 AI 字幕面板；点进度条 30% 处 → `00:03/00:10` 且画面更新；拖动到 ~80% → `00:07/00:10`；点画面空白隐藏/显示控制栏正常；竖屏下同样单行显示正常；旋转按钮可切回竖屏

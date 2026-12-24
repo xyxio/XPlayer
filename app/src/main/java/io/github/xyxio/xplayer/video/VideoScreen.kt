@@ -41,13 +41,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -56,6 +57,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -73,6 +75,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -99,8 +102,10 @@ import java.util.Locale
  * 视频播放页（libmpv）。手势（仿 B 站 / MX）：
  * 单击=控制栏显隐；**双击=暂停/继续**；
  * **长按=临时 2.0x 倍速**（松手恢复，顶部显示「2.0x 倍速中」）；
- * 左侧竖滑=音量、右侧竖滑=亮度；横滑=拖动 seek；控制栏 ±10s 按钮保留。
- * 字幕：控制栏「字幕」按钮打开面板，可「AI 识别字幕」（离线 Vosk 中文模型），生成后自动显示并缓存。
+ * 左侧竖滑=音量、右侧竖滑=亮度；横滑=拖动 seek。
+ * 控制栏（仿 B 站样式）：**透明无蒙层**，底部一行 = 播放/暂停 + 可拖动进度条 + 时间 + 设置⚙ + 横竖屏；
+ * 无 ±10s 按钮、无弹幕。固定倍速 / 夜间模式 / 字幕收进 ⚙ 设置面板（「视频设置」）；
+ * 字幕面板可「AI 识别字幕」（离线 Vosk 中文模型），生成后自动显示并缓存。
  */
 @Composable
 fun VideoScreen(
@@ -118,6 +123,7 @@ fun VideoScreen(
     var overlayText by remember { mutableStateOf<String?>(null) }
     var showSubtitlePanel by remember { mutableStateOf(false) }
     var showSpeedPanel by remember { mutableStateOf(false) }
+    var showSettingsPanel by remember { mutableStateOf(false) }
     val context = LocalContext.current
     // 横竖屏切换：当前是否横屏（Configuration.orientation）
     val configuration = LocalConfiguration.current
@@ -144,11 +150,13 @@ fun VideoScreen(
 
     // 返回键：字幕/倍速面板（本页处理）→ 其余层级（最近播放页/播放单详情）由 onBackHandled
     // 判定并逐级返回；返回 false = 已在视频根页，才真正退出视频页
-    BackHandler(enabled = showSubtitlePanel || showSpeedPanel) {
+    val anyPanelOpen = showSubtitlePanel || showSpeedPanel || showSettingsPanel
+    BackHandler(enabled = anyPanelOpen) {
         showSubtitlePanel = false
         showSpeedPanel = false
+        showSettingsPanel = false
     }
-    BackHandler(enabled = !showSubtitlePanel && !showSpeedPanel) {
+    BackHandler(enabled = !anyPanelOpen) {
         if (!onBackHandled()) onBack()
     }
 
@@ -330,96 +338,86 @@ fun VideoScreen(
 
         if (controlsVisible) {
             Column(Modifier.fillMaxSize()) {
+                // ---------- 顶栏（透明无蒙层）：返回 + 标题 ----------
                 Row(
-                    Modifier.fillMaxWidth().background(Color(0x66000000))
+                    Modifier.fillMaxWidth()
                         // 顶栏避让系统状态栏（时间/信号/电量图标），避免重叠
-                        .statusBarsPadding(),
+                        .statusBarsPadding()
+                        .padding(end = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White) }
-                    Text(state.title, color = Color.White, maxLines = 1, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                    // 常规固定倍速入口：显示当前倍速（如「1.0x」），点击打开档位面板
-                    if (state.hasMedia) {
-                        Surface(
-                            onClick = { showSpeedPanel = !showSpeedPanel },
-                            shape = RoundedCornerShape(50),
-                            color = if (state.speed != 1.0) Color(0xFF7CC4FF) else Color(0x33FFFFFF),
-                            contentColor = if (state.speed != 1.0) Color(0xFF04263D) else Color.White,
-                            modifier = Modifier.padding(end = 4.dp),
-                        ) {
-                            Text(
-                                formatFixedSpeed(state.speed.toFloat()),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            )
-                        }
-                    }
-                    // 夜间模式开关
-                    IconButton(onClick = { viewModel.toggleNightMode() }) {
-                        Icon(
-                            Icons.Default.DarkMode,
-                            contentDescription = if (state.nightMode) "关闭夜间模式" else "开启夜间模式",
-                            tint = if (state.nightMode) Color(0xFF7CC4FF) else Color.White,
-                        )
-                    }
-                    // 字幕面板入口（浅蓝图标）
-                    IconButton(onClick = { showSubtitlePanel = !showSubtitlePanel }) {
-                        Icon(
-                            Icons.Default.Subtitles,
-                            contentDescription = "字幕",
-                            tint = if (state.subtitleVisible || state.subtitleCues.isNotEmpty()) Color(0xFF7CC4FF) else Color.White,
-                        )
-                    }
+                    Text(
+                        state.title,
+                        color = Color.White,
+                        maxLines = 1,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            shadow = Shadow(Color(0xB3000000), Offset(0f, 1.5f), 4f),
+                        ),
+                        modifier = Modifier.weight(1f),
+                    )
                 }
                 Box(Modifier.weight(1f))
-                Column(Modifier.background(Color(0x66000000)).navigationBarsPadding()) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(formatDuration(state.positionMs), color = Color.White, style = MaterialTheme.typography.labelMedium)
-                        Text(formatDuration(state.durationMs), color = Color.White, style = MaterialTheme.typography.labelMedium)
+                // ---------- 底部控制栏（仿 B 站单行样式，透明无蒙层）----------
+                // 一行：[播放/暂停] [进度条] [00:00/00:00] [设置⚙] [横竖屏（固定最右）]
+                // 固定倍速 / 夜间模式 / 字幕收进 ⚙「视频设置」面板；±10s 快进倒退按钮与弹幕不要
+                Row(
+                    Modifier.fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { viewModel.togglePause() }) {
+                        Icon(
+                            if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            "播放/暂停", tint = Color.White, modifier = Modifier.size(34.dp),
+                        )
                     }
-                    LinearProgressIndicator(
-                        progress = { if (state.durationMs > 0) state.positionMs.toFloat() / state.durationMs else 0f },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    VideoProgressBar(
+                        positionMs = state.positionMs,
+                        durationMs = state.durationMs,
+                        onSeek = { fraction -> viewModel.seekToFraction(fraction) },
+                        modifier = Modifier.weight(1f).height(40.dp),
                     )
-                    Box(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                        Row(
-                            Modifier.align(Alignment.Center),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            IconButton(onClick = { viewModel.seekBy(-10.0) }) { Icon(Icons.Default.Replay10, "后退10秒", tint = Color.White) }
-                            IconButton(onClick = { viewModel.togglePause() }) {
-                                Icon(
-                                    if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                    "播放/暂停", tint = Color.White, modifier = Modifier.size(40.dp),
-                                )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "${formatBarTime(state.positionMs)}/${formatBarTime(state.durationMs)}",
+                        color = Color.White,
+                        maxLines = 1,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            shadow = Shadow(Color(0xB3000000), Offset(0f, 1.5f), 4f),
+                        ),
+                    )
+                    // 设置⚙：固定倍速 / 夜间模式 / 字幕 都收在这里
+                    IconButton(onClick = {
+                        showSettingsPanel = !showSettingsPanel
+                        showSpeedPanel = false
+                        showSubtitlePanel = false
+                    }) {
+                        Icon(
+                            Icons.Default.Settings,
+                            contentDescription = "视频设置",
+                            tint = if (showSettingsPanel) Color(0xFF7CC4FF) else Color.White,
+                        )
+                    }
+                    // 横竖屏切换：固定在控制栏最右侧
+                    IconButton(
+                        onClick = {
+                            val activity = findActivity(context)
+                            activity?.requestedOrientation = if (isLandscape) {
+                                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                            } else {
+                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                             }
-                            IconButton(onClick = { viewModel.seekBy(10.0) }) { Icon(Icons.Default.Forward10, "前进10秒", tint = Color.White) }
-                        }
-                        // 横竖屏切换按钮：放在控制栏右下角（远离系统状态栏与顶栏）
-                        IconButton(
-                            onClick = {
-                                val activity = findActivity(context)
-                                activity?.requestedOrientation = if (isLandscape) {
-                                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                                } else {
-                                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                                }
-                                // 手动切换后不再按视频内容自动改方向（切到下一个视频时恢复自动）
-                                viewModel.setAutoOrientation(false)
-                            },
-                            modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp),
-                        ) {
-                            Icon(
-                                Icons.Default.ScreenRotation,
-                                contentDescription = if (isLandscape) "切换为竖屏" else "切换为横屏",
-                                tint = Color.White,
-                            )
-                        }
+                            // 手动切换后不再按视频内容自动改方向（切到下一个视频时恢复自动）
+                            viewModel.setAutoOrientation(false)
+                        },
+                    ) {
+                        Icon(
+                            Icons.Default.ScreenRotation,
+                            contentDescription = if (isLandscape) "切换为竖屏" else "切换为横屏",
+                            tint = Color.White,
+                        )
                     }
                 }
             }
@@ -446,11 +444,177 @@ fun VideoScreen(
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
+
+        // ---------- 视频设置面板（⚙）：固定倍速 / 夜间模式 / 字幕 ----------
+        if (showSettingsPanel) {
+            VideoSettingsPanel(
+                state = state,
+                onOpenSpeed = { showSettingsPanel = false; showSpeedPanel = true },
+                onToggleNightMode = { viewModel.setNightMode(it) },
+                onOpenSubtitles = { showSettingsPanel = false; showSubtitlePanel = true },
+                onDismiss = { showSettingsPanel = false },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
     }
+}
+
+/** 控制栏时间显示：与 B 站一致的两位分钟 "00:03"（超过 1 小时为 "1:02:03"） */
+private fun formatBarTime(ms: Long): String {
+    if (ms <= 0) return "00:00"
+    val totalSec = ms / 1000
+    val h = totalSec / 3600
+    val m = (totalSec % 3600) / 60
+    val s = totalSec % 60
+    return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+    else String.format(Locale.US, "%02d:%02d", m, s)
 }
 
 /** 固定倍速显示：1.0 -> "1.0x" */
 private fun formatFixedSpeed(v: Float): String = String.format(Locale.US, "%.1fx", v)
+
+/**
+ * 视频进度条（仿 B 站控制栏细线样式）：透明底、半透明白色细轨道 + 白色已播放段 + 白色小圆点滑块；
+ * 支持点击任意位置跳转、按住水平拖动（松手时跳转到对应位置）。
+ */
+@Composable
+private fun VideoProgressBar(
+    positionMs: Long,
+    durationMs: Long,
+    onSeek: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var dragFraction by remember { mutableStateOf<Float?>(null) }
+    val realFraction = if (durationMs > 0) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val fraction = dragFraction ?: realFraction
+    Box(
+        modifier = modifier
+            .pointerInput(durationMs) {
+                if (durationMs <= 0) return@pointerInput
+                detectTapGestures { offset ->
+                    onSeek((offset.x / size.width).coerceIn(0f, 1f))
+                }
+            }
+            .pointerInput(durationMs) {
+                if (durationMs <= 0) return@pointerInput
+                detectHorizontalDragGestures(
+                    onDragStart = { offset -> dragFraction = (offset.x / size.width).coerceIn(0f, 1f) },
+                    onDragEnd = {
+                        dragFraction?.let { onSeek(it) }
+                        dragFraction = null
+                    },
+                    onDragCancel = { dragFraction = null },
+                ) { change, _ ->
+                    dragFraction = (change.position.x / size.width).coerceIn(0f, 1f)
+                    change.consume()
+                }
+            },
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val cy = size.height / 2f
+            val trackH = 3.dp.toPx()
+            val dotR = 4.5.dp.toPx()
+            val maxX = (size.width - dotR).coerceAtLeast(dotR)
+            val x = dotR + (maxX - dotR) * fraction
+            // 底轨（半透明白）
+            drawRoundRect(
+                color = Color(0x66FFFFFF),
+                topLeft = Offset(0f, cy - trackH / 2f),
+                size = Size(size.width, trackH),
+                cornerRadius = CornerRadius(trackH / 2f, trackH / 2f),
+            )
+            // 已播放（白）
+            drawRoundRect(
+                color = Color.White,
+                topLeft = Offset(0f, cy - trackH / 2f),
+                size = Size(x, trackH),
+                cornerRadius = CornerRadius(trackH / 2f, trackH / 2f),
+            )
+            // 小圆点滑块
+            drawCircle(color = Color.White, radius = dotR, center = Offset(x, cy))
+        }
+    }
+}
+
+/**
+ * 视频设置面板（控制栏 ⚙ 打开）：把不常驻控制栏的功能收进来——
+ * 固定倍速（进入倍速档位面板）/ 夜间模式（开关）/ 字幕（进入 AI 字幕面板）。
+ */
+@Composable
+private fun VideoSettingsPanel(
+    state: VideoUiState,
+    onOpenSpeed: () -> Unit,
+    onToggleNightMode: (Boolean) -> Unit,
+    onOpenSubtitles: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = Color(0xF216202B),
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        tonalElevation = 3.dp,
+    ) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Settings, contentDescription = null, tint = Color(0xFF7CC4FF), modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("视频设置", color = Color(0xFFE4EDF6), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "关闭", tint = Color(0xFF9FB3C8)) }
+            }
+            Spacer(Modifier.height(4.dp))
+            // 固定倍速 → 打开 0.5x–4.0x 档位面板
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onOpenSpeed).padding(horizontal = 6.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Default.Speed, contentDescription = null, tint = Color(0xFFE4EDF6), modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(12.dp))
+                Text("固定倍速", color = Color(0xFFE4EDF6), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Text(
+                    formatFixedSpeed(state.speed.toFloat()),
+                    color = if (state.speed != 1.0) Color(0xFF7CC4FF) else Color(0xFF9FB3C8),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Color(0xFF9FB3C8), modifier = Modifier.size(22.dp))
+            }
+            // 夜间模式开关
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onToggleNightMode(!state.nightMode) }.padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Default.DarkMode, contentDescription = null,
+                    tint = if (state.nightMode) Color(0xFF7CC4FF) else Color(0xFFE4EDF6),
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(Modifier.width(12.dp))
+                Text("夜间模式", color = Color(0xFFE4EDF6), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Switch(checked = state.nightMode, onCheckedChange = onToggleNightMode)
+            }
+            // 字幕 → 打开字幕面板（AI 识别字幕）
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onOpenSubtitles).padding(horizontal = 6.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Default.Subtitles, contentDescription = null,
+                    tint = if (state.subtitleVisible || state.subtitleCues.isNotEmpty()) Color(0xFF7CC4FF) else Color(0xFFE4EDF6),
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(Modifier.width(12.dp))
+                Text("字幕", color = Color(0xFFE4EDF6), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Text(
+                    if (state.subtitleCues.isNotEmpty()) "${state.subtitleCues.size} 行" else "AI 字幕",
+                    color = if (state.subtitleVisible || state.subtitleCues.isNotEmpty()) Color(0xFF7CC4FF) else Color(0xFF9FB3C8),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Color(0xFF9FB3C8), modifier = Modifier.size(22.dp))
+            }
+        }
+    }
+}
 
 /**
  * 常规固定倍速面板：每 0.5x 一档共 8 档（0.5x–4.0x），选择后常驻生效并持久化；
@@ -471,7 +635,7 @@ private fun FixedSpeedPanel(
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.Forward10, contentDescription = null, tint = Color(0xFF7CC4FF), modifier = Modifier.size(22.dp))
+                Icon(Icons.Default.Speed, contentDescription = null, tint = Color(0xFF7CC4FF), modifier = Modifier.size(22.dp))
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
                     Text("固定倍速", color = Color(0xFFE4EDF6), style = MaterialTheme.typography.titleMedium)
