@@ -92,7 +92,10 @@ class MusicImporter(
             }
             val meta = readUriMeta(uri)
             val id = nextId--
-            val title = meta.title ?: name.substringBeforeLast('.').ifBlank { name }
+            // 视频标题一律取「实际文件名（去扩展名）」，不用内嵌的 title 标签：
+            // 部分下载/课程视频的内嵌 title 与真实文件名不一致（例如带平台编号、课时前缀后缀），
+            // 按内嵌 title 显示会让用户以为加错了文件。文件名才是用户在文件管理器里看到的名字。
+            val title = name.substringBeforeLast('.').ifBlank { name }
             val duration = meta.durationMs
             val size = meta.size
             dao.insertUploaded(

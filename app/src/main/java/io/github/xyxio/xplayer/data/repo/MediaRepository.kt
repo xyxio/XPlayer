@@ -314,12 +314,31 @@ class MediaRepository private constructor(private val context: Context) {
                 val tracks = scanner.scanVideoOnly()
                 val oldIdPaths = dao.scannedIdPaths()
                 dao.sync(tracks)
+                normalizeUploadedVideoTitles()
                 remapAfterRescan(oldIdPaths, tracks)
                 playlistDao.pruneMissing()
                 _scanState.value = ScanState.Done(tracks.size)
             } catch (e: Exception) {
                 _scanState.value = ScanState.Failed(e.message ?: e.javaClass.simpleName)
             }
+        }
+    }
+
+    /**
+     * 历史数据修复：已添加（uploaded=1）的视频，标题统一改为「实际文件名（去扩展名）」。
+     * 旧版导入时优先用了内嵌 title 标签，而部分课程/下载视频的内嵌 title 与文件夹中的真实文件名不同
+     * （例如 "1_命题逻辑的基本概念.mp4" 的内嵌 title 是 "1_课时一命题逻辑的基本概念_33319225268"），
+     * 导致列表标题与文件名对不上。displayName 在导入时就是真实文件名，这里据此纠正。
+     */
+    private suspend fun normalizeUploadedVideoTitles() {
+        for (v in dao.uploadedVideos()) {
+            val raw = v.displayName?.takeIf { it.isNotBlank() }
+                ?: v.contentUri?.substringAfterLast('/')
+                    ?.let { runCatching { Uri.decode(it) }.getOrNull() }
+                    ?.substringAfterLast('/')
+                ?: continue
+            val name = raw.substringBeforeLast('.').ifBlank { raw }
+            if (v.title != name) runCatching { dao.updateTitle(v.id, name) }
         }
     }
 

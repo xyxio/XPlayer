@@ -126,10 +126,14 @@ class MediaScanner(private val resolver: ContentResolver) {
                 coroutineContext.ensureActive()
                 val id = c.getLong(idx[MediaStore.Video.Media._ID]!!)
                 val path = str(MediaStore.Video.Media.DATA)
+                // 视频标题一律取实际文件名（去扩展名）：MediaStore 的 TITLE 可能来自视频内嵌 title 标签，
+                // 与真实文件名不一致（课程/下载视频常见带平台编号等），用户认的是文件名。
+                val fileName = File(path ?: "").name
+                val fileTitle = fileName.substringBeforeLast('.').ifBlank { fileName }
                 result += MediaTrack(
                     id = id,
                     kind = MediaKind.VIDEO.value,
-                    title = str(MediaStore.Video.Media.TITLE) ?: File(path ?: "").nameWithoutExtension,
+                    title = fileTitle.ifBlank { str(MediaStore.Video.Media.TITLE) ?: "" },
                     artist = null,
                     album = null,
                     albumArtist = null,
@@ -143,7 +147,7 @@ class MediaScanner(private val resolver: ContentResolver) {
                     mimeType = str(MediaStore.Video.Media.MIME_TYPE),
                     filePath = path,
                     parentPath = path?.let { File(it).parent },
-                    displayName = File(path ?: "").name.ifEmpty { null },
+                    displayName = fileName.ifEmpty { null },
                     dateModified = c.getLong(idx[MediaStore.Video.Media.DATE_MODIFIED]!!),
                     dateAdded = c.getLong(idx[MediaStore.Video.Media.DATE_ADDED]!!),
                 )

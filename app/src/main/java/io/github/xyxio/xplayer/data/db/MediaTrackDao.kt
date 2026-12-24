@@ -40,6 +40,14 @@ interface MediaTrackDao {
     @Query("SELECT * FROM media_track WHERE uploaded = 1")
     suspend fun uploadedAll(): List<MediaTrack>
 
+    /** 所有上传的视频（用于把标题统一规范为实际文件名） */
+    @Query("SELECT * FROM media_track WHERE uploaded = 1 AND kind = 2")
+    suspend fun uploadedVideos(): List<MediaTrack>
+
+    /** 仅更新标题（视频标题规范化为文件名时使用） */
+    @Query("UPDATE media_track SET title = :title WHERE id = :id")
+    suspend fun updateTitle(id: Long, title: String)
+
     @Query("UPDATE media_track SET lyricPath = :path WHERE id = :id")
     suspend fun updateLyricPath(id: Long, path: String?)
 
