@@ -418,19 +418,24 @@ class VideoPlayerViewModel(private val appContext: Context) {
                 val cacheDir = asr.cacheDirFor(videoId)
                 cacheDir.mkdirs()
                 val pcm = java.io.File(appContext.cacheDir, "asr-$videoId.pcm")
-                asr.extractPcm(path, pcm) { p ->
-                    _asrState.value = AsrState.ExtractingAudio(p)
+                val files: SubtitleFiles = try {
+                    asr.extractPcm(path, pcm, onProgress = { p ->
+                        _asrState.value = AsrState.ExtractingAudio(p)
+                    }, isCancelled = { !isActive }, expectedDurationMs = track.durationMs)
+                    if (!isActive) return@launch
+                    _asrState.value = AsrState.Recognizing(0f)
+                    asr.recognizeToSubtitles(
+                        pcmFile = pcm,
+                        outDir = cacheDir,
+                        baseName = track.title,
+                        onProgress = { p -> _asrState.value = AsrState.Recognizing(p, (_asrState.value as? AsrState.Recognizing)?.partial ?: "") },
+                        onPartial = { pt -> _asrState.value = AsrState.Recognizing((_asrState.value as? AsrState.Recognizing)?.progress ?: 0f, pt) },
+                        isCancelled = { !isActive },
+                    )
+                } finally {
+                    // 无论成功、失败还是取消，识别完立即清掉临时 PCM（16k 单声道约 115MB/小时）
+                    runCatching { pcm.delete() }
                 }
-                _asrState.value = AsrState.Recognizing(0f)
-                val files: SubtitleFiles = asr.recognizeToSubtitles(
-                    pcmFile = pcm,
-                    outDir = cacheDir,
-                    baseName = track.title,
-                    onProgress = { p -> _asrState.value = AsrState.Recognizing(p, (_asrState.value as? AsrState.Recognizing)?.partial ?: "") },
-                    onPartial = { pt -> _asrState.value = AsrState.Recognizing((_asrState.value as? AsrState.Recognizing)?.progress ?: 0f, pt) },
-                    isCancelled = { !isActive },
-                )
-                runCatching { pcm.delete() }
                 if (!isActive) return@launch
                 if (files.cues.isEmpty()) {
                     _asrState.value = AsrState.Failed("没有识别到语音内容（视频可能无人声或音轨过小）")

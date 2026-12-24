@@ -1,9 +1,20 @@
 package io.github.xyxio.xplayer.video.asr
 
 import android.content.Context
-import io.github.xyxio.xplayer.ui.formatDuration
+import android.os.SystemClock
+import android.util.Log
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.sqrt
+
+private const val ASR_TAG = "AsrEngine"
+
+/** 字幕缓存版本标记：识别引擎/参数有实质改进时递增，旧版生成的缓存（质量差）在读取时自动作废并清除，需重新识别 */
+private const val CACHE_MARKER = ".engine-2"
 
 /** 一条识别出的字幕（毫秒） */
 data class SubtitleCue(
@@ -43,6 +54,18 @@ class AsrEngine(private val context: Context) {
 
     private val modelDir = File(context.filesDir, "asr-model")
     private val subtitleRoot = File(context.filesDir, "subtitles")
+
+    /** 常驻的 Vosk 模型实例：Model 只读、线程安全，可被多个 Recognizer 共享；避免每次识别都重新加载 66MB 模型 */
+    @Volatile
+    private var cachedModel: org.vosk.Model? = null
+
+    @Synchronized
+    private fun getModel(): org.vosk.Model {
+        cachedModel?.let { return it }
+        val m = org.vosk.Model(ensureModel().absolutePath)
+        cachedModel = m
+        return m
+    }
 
     /** 模型是否已就绪 */
     fun isModelReady(): Boolean = modelDir.isDirectory && File(modelDir, "am/final.mdl").isFile
@@ -92,13 +115,23 @@ class AsrEngine(private val context: Context) {
     /**
      * 用 libmpv 导出 16kHz 单声道 s16le PCM 到 [outFile]。
      * 走独立 mpv 实例（vo=null、ao=pcm、untimed、无窗口），不影响正在播放的视频。
+     *
+     * @param isCancelled 取消检查（每 300ms 轮询一次）
      */
-    fun extractPcm(mpvPath: String, outFile: File, onProgress: ((Float) -> Unit)? = null) {
+    fun extractPcm(
+        mpvPath: String,
+        outFile: File,
+        onProgress: ((Float) -> Unit)? = null,
+        isCancelled: () -> Boolean = { false },
+        expectedDurationMs: Long = 0L,
+    ) {
+        val t0 = SystemClock.elapsedRealtime()
         outFile.parentFile?.mkdirs()
         outFile.delete()
         val m = `is`.xyz.mpv.MPV(context)
         m.setConfigDir(context.filesDir.path)
         m.setCacheDir(context.cacheDir.path)
+        var endReason = "timeout"
         try {
             m.setOptionString("vo", "null")
             m.setOptionString("vid", "no")
@@ -115,23 +148,40 @@ class AsrEngine(private val context: Context) {
             m.setOptionString("cache", "no")
             m.setOptionString("demuxer-max-bytes", "8M")
             m.command("loadfile", mpvPath)
-            // 轮询直到 eof 或超时（长视频上限 30 分钟）
+            // 轮询直到 eof / 已解出接近完整时长 / 超时（长视频上限 30 分钟）
             val deadline = System.currentTimeMillis() + 30 * 60_000L
             var lastSize = -1L
             var stable = 0
+            var tick = 0
             while (System.currentTimeMillis() < deadline) {
+                if (isCancelled()) { endReason = "cancelled"; break }
                 Thread.sleep(300)
                 val eof = runCatching { m.getPropertyBoolean("eof-reached") ?: false }.getOrDefault(false)
                 val size = outFile.length()
                 val dur = runCatching { m.getPropertyDouble("duration") ?: 0.0 }.getOrDefault(0.0)
                 val pos = runCatching { m.getPropertyDouble("time-pos") ?: 0.0 }.getOrDefault(0.0)
+                if (tick++ % 4 == 0) Log.i(ASR_TAG, "extract poll t=${SystemClock.elapsedRealtime() - t0}ms eof=$eof dur=$dur pos=$pos size=$size expectedByDur=${(dur * 32000).toLong()} expectedByTrack=${expectedDurationMs * 32}")
                 if (dur > 0 && pos > 0) onProgress?.invoke((pos / dur).toFloat().coerceIn(0f, 1f))
-                if (eof) break
-                if (size == lastSize) { stable++; if (stable > 20) break } else { stable = 0; lastSize = size }
+                if (eof) { endReason = "eof"; break }
+                // 16k 单声道 s16 = 32000 字节/秒（32 字节/毫秒）：已写出接近完整时长（差 < 0.1s）即可结束轮询，
+                // 不必等 mpv 收尾刷新（实测收尾阶段会白等 5~18 秒才把最后几十毫秒写出并置 eof）。
+                // 时长优先用曲目元数据（MediaStore/导入时记录的 durationMs），mpv 的 duration 属性作后备。
+                val expectByTrack = expectedDurationMs * 32L
+                val expectByDur = (dur * 32000.0).toLong()
+                val expected = if (expectByTrack > 3200) expectByTrack else expectByDur
+                // 裕量 0.5s（16000 字节）：MediaStore 的时长可能略大于实际音轨，mpv 尾部也会暂留最后约 0.1s 才刷盘。
+                // 对字幕识别来说少最后 ≤0.5s 尾音无影响（通常为静音），却能把导出耗时从 ~19s 降到 <1s。
+                if (expected > 3200 && size >= expected - 16000) {
+                    endReason = "size-near-expected"
+                    break
+                }
+                if (size == lastSize) { stable++; if (stable > 60) { endReason = "stall"; break } } else { stable = 0; lastSize = size }
             }
         } finally {
             runCatching { m.close() }
         }
+        Log.i(ASR_TAG, "extractPcm end=$endReason elapsed=${SystemClock.elapsedRealtime() - t0}ms size=${outFile.length()}")
+        if (isCancelled()) return
         if (!outFile.isFile || outFile.length() < 3200) {
             throw IllegalStateException("视频没有可识别的音轨（或音轨为空）")
         }
@@ -139,8 +189,13 @@ class AsrEngine(private val context: Context) {
 
     /**
      * 识别 PCM 并生成字幕。
+     * 提速 / 提质要点：
+     * - 复用常驻的 Vosk Model（不每次重新加载）；
+     * - 使用 Vosk 默认断点参数（不调用 setEndpointerDelays：之前传入 0.3/0.6/1.0 会导致断句过早、漏字/多字/同音错字）；
+     * - 先做一次轻量人声检测：静音或持续稳定的提示音/纯音（如彩条测试视频）直接给出明确原因，不白跑识别；
+     * - 较长且有人声停顿的音频，在停顿处切段并用多个 Recognizer 共享 Model 并行识别，再按时间合并（只切在 ≥80ms 的静音处，不丢词）。
      * @param onProgress 0f..1f
-     * @param onPartial 临时识别文本
+     * @param onPartial 临时识别文本（仅单段模式实时回调）
      */
     fun recognizeToSubtitles(
         pcmFile: File,
@@ -150,55 +205,251 @@ class AsrEngine(private val context: Context) {
         onPartial: (String) -> Unit = {},
         isCancelled: () -> Boolean = { false },
     ): SubtitleFiles {
-        val modelPath = ensureModel().absolutePath
+        val t0 = SystemClock.elapsedRealtime()
+        val model = getModel()
+        val tModel = SystemClock.elapsedRealtime()
         outDir.mkdirs()
+        val dataOffset = wavDataOffset(pcmFile)
+        val dataBytes = (pcmFile.length() - dataOffset).coerceAtLeast(0L)
+        if (dataBytes < 3200) throw IllegalStateException("视频没有可识别的音轨（或音轨为空）")
+        val totalSamples = (dataBytes / 2).toInt()
+        val profile = analyzeVoiceProfile(pcmFile, dataOffset, totalSamples)
+        if (!profile.hasSpeech) throw IllegalStateException(profile.reason)
+        val tCheck = SystemClock.elapsedRealtime()
+
+        val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        val durSec = totalSamples / 16000.0
+        val wanted = ceil(durSec / 6.0).toInt().coerceAtLeast(1)
+        val planned = if (durSec < 10.0) 1 else minOf(wanted, cores, 4)
+        val bounds = if (planned <= 1) listOf(0, totalSamples) else chooseSplitSamples(profile.frameRms, totalSamples, planned)
+        val actualSegments = bounds.size - 1
+
+        val doneBytes = AtomicLong(0)
+        val totalForProgress = totalSamples.toLong() * 2
+        fun reportProgress() { onProgress((doneBytes.get().toFloat() / totalForProgress).coerceIn(0f, 1f)) }
+        onProgress(0f)
+
+        val workers: List<List<TimedWord>> = if (actualSegments <= 1) {
+            listOf(
+                recognizeRange(
+                    model = model, pcmFile = pcmFile, dataOffset = dataOffset,
+                    startSample = 0, endSample = totalSamples,
+                    isCancelled = isCancelled,
+                    onBytes = { n -> doneBytes.addAndGet(n); reportProgress() },
+                    onPartial = onPartial,
+                ),
+            )
+        } else {
+            val pool = Executors.newFixedThreadPool(actualSegments) { r ->
+                Thread(r, "xplayer-asr").apply { isDaemon = true }
+            }
+            try {
+                val futures = bounds.zipWithNext().map { (start, end) ->
+                    pool.submit<List<TimedWord>> {
+                        recognizeRange(
+                            model = model, pcmFile = pcmFile, dataOffset = dataOffset,
+                            startSample = start, endSample = end,
+                            isCancelled = isCancelled,
+                            onBytes = { n -> doneBytes.addAndGet(n); reportProgress() },
+                            onPartial = null,
+                        )
+                    }
+                }
+                futures.map { it.get() }
+            } finally {
+                pool.shutdownNow()
+            }
+        }
         val allWords = mutableListOf<TimedWord>()
-        val model = org.vosk.Model(modelPath)
+        workers.forEach { allWords += it }
+        val cancelled = isCancelled()
+        val tRec = SystemClock.elapsedRealtime()
+        val cues = if (cancelled) emptyList() else buildCues(allWords)
+        val stat = "segments=$actualSegments bounds=${bounds.toList()} words=${allWords.size} cues=${cues.size} modelMs=${tModel - t0} voiceMs=${tCheck - tModel} recognizeMs=${tRec - tCheck} totalMs=${SystemClock.elapsedRealtime() - t0}"
+        Log.i(ASR_TAG, "recognize done $stat")
+        if (cancelled) {
+            return SubtitleFiles(File(outDir, "$baseName.srt"), File(outDir, "$baseName.vtt"), emptyList())
+        }
+        if (cues.isEmpty()) {
+            throw IllegalStateException("没有识别到语音内容（可能没有人声，或语音太轻/太短）")
+        }
+        return writeSubtitleFiles(cues, outDir, baseName)
+    }
+
+    /** 音频能量画像：帧级 RMS（20ms 一帧）与人声判断结果 */
+    private class VoiceProfile(val hasSpeech: Boolean, val reason: String, val frameRms: FloatArray)
+
+    /**
+     * 轻量人声检测（只读一遍 PCM，几毫秒）：
+     * - 几乎静音 → 直接判定无人声；
+     * - 能量几乎恒定、没有停顿起伏（持续提示音/纯音，如彩条测试视频的 440Hz 音）→ 判定非人声；
+     * - 正常语音/音乐（有停顿、有强弱变化）→ 继续交给 Vosk 识别（人声很轻也不误杀，宁可多跑一次识别）。
+     */
+    private fun analyzeVoiceProfile(file: File, dataOffset: Long, totalSamples: Int): VoiceProfile {
+        val frameSamples = 320
+        val buf = ByteArray(frameSamples * 2)
+        val rmsList = ArrayList<Float>((totalSamples / frameSamples) + 1)
+        var peak = 0f
+        file.inputStream().buffered().use { ins ->
+            if (dataOffset > 0) ins.skipNBytes(dataOffset)
+            var remaining = totalSamples.toLong() * 2
+            while (remaining >= buf.size) {
+                var n = 0
+                while (n < buf.size) {
+                    val r = ins.read(buf, n, buf.size - n)
+                    if (r < 0) break
+                    n += r
+                }
+                if (n < buf.size) break
+                remaining -= n
+                var sum = 0.0
+                var i = 0
+                while (i < n) {
+                    val s = ((buf[i].toInt() and 0xFF) or (buf[i + 1].toInt() shl 8)).toShort().toInt()
+                    sum += s.toDouble() * s
+                    i += 2
+                }
+                val rms = sqrt(sum / frameSamples).toFloat()
+                rmsList += rms
+                if (rms > peak) peak = rms
+            }
+        }
+        val arr = rmsList.toFloatArray()
+        if (arr.size < 4 || peak < 120f) return VoiceProfile(false, "音轨几乎是静音，没有检测到人声", arr)
+        val thr = maxOf(80f, peak * 0.06f)
+        var active = 0
+        var actSum = 0.0
+        var actSq = 0.0
+        for (r in arr) if (r >= thr) { active++; actSum += r; actSq += r.toDouble() * r }
+        if (active < 3) return VoiceProfile(false, "没有检测到人声（音轨里只有很小的背景声）", arr)
+        val mean = actSum / active
+        val cv = sqrt((actSq / active - mean * mean).coerceAtLeast(0.0)) / mean
+        if (active.toDouble() / arr.size > 0.97 && cv < 0.12) {
+            return VoiceProfile(false, "没有检测到人声（音轨只有持续的提示音/纯音）", arr)
+        }
+        return VoiceProfile(true, "", arr)
+    }
+
+    /**
+     * 为并行识别挑选切分点（采样下标）：只在 ≥300ms 的句间停顿中心切，绝不切断词语。
+     * 先在各段理想分界点 ±25% 段长内找最近停顿，找不到再放宽到 ±45%；仍然没有停顿就减少段数（该处不切）。
+     */
+    private fun chooseSplitSamples(frameRms: FloatArray, totalSamples: Int, segments: Int): List<Int> {
+        val frameSamples = 320
+        if (segments <= 1 || frameRms.isEmpty()) return listOf(0, totalSamples)
+        val peak = frameRms.maxOrNull() ?: 0f
+        if (peak <= 0f) return listOf(0, totalSamples)
+        val quietThr = maxOf(60f, peak * 0.05f)
+        val minRun = 15 // ≥300ms 才算句间停顿；词语内部的短暂弱音（≤200ms）不能作切点
+        val pauses = ArrayList<Int>()
+        var runStart = -1
+        for (i in 0..frameRms.size) {
+            val quiet = i < frameRms.size && frameRms[i] < quietThr
+            if (quiet) {
+                if (runStart < 0) runStart = i
+            } else if (runStart >= 0) {
+                if (i - runStart >= minRun) {
+                    val center = ((runStart + i) / 2) * frameSamples
+                    if (center > frameSamples * 8 && center < totalSamples - frameSamples * 8) pauses += center
+                }
+                runStart = -1
+            }
+        }
+        if (pauses.isEmpty()) return listOf(0, totalSamples)
+        val segLen = (totalSamples / segments).coerceAtLeast(1)
+        val minSeg = maxOf(frameSamples * 20, segLen / 3)
+        val bounds = mutableListOf(0)
+        for (i in 1 until segments) {
+            val ideal = totalSamples.toLong() * i / segments
+            val prev = bounds.last()
+            fun nearest(window: Double): Int {
+                var best = -1
+                var bestDist = Long.MAX_VALUE
+                for (p in pauses) {
+                    if (p <= prev + minSeg) continue
+                    if (p >= totalSamples - minSeg / 2) continue
+                    if (p in bounds) continue
+                    val d = abs(p - ideal)
+                    if (d <= segLen * window && d < bestDist) { bestDist = d; best = p }
+                }
+                return best
+            }
+            var cut = nearest(0.25)
+            if (cut < 0) cut = nearest(0.45)
+            if (cut > 0) bounds += cut
+        }
+        bounds += totalSamples
+        return bounds
+    }
+
+    /**
+     * 识别一段 PCM（采样区间 [startSample, endSample)）：返回词级时间戳（已换算为相对整段音频的毫秒）。
+     * 使用 Vosk 默认断点参数；每 100ms 喂一次；支持取消。
+     */
+    private fun recognizeRange(
+        model: org.vosk.Model,
+        pcmFile: File,
+        dataOffset: Long,
+        startSample: Int,
+        endSample: Int,
+        isCancelled: () -> Boolean,
+        onBytes: (Long) -> Unit,
+        onPartial: ((String) -> Unit)?,
+    ): List<TimedWord> {
+        val out = mutableListOf<TimedWord>()
+        // 上下文重叠：除第一段外，每段实际多读切点前 2.5s 的音频做“前文热身”，只保留时间戳 >= 切点的词。
+        // Vosk 在小段开头缺少上下文时同音词容易判错（实测“字幕”会被识别成“侧目”），带 2~4s 前文后结果稳定正确。
+        val readStart = if (startSample > 0) maxOf(0, startSample - 16000 * 5 / 2) else 0
+        val baseMs = readStart * 1000L / 16000L
+        val keepFromMs = startSample * 1000L / 16000L
+        val skipBytes = (startSample - readStart) * 2L
+        var readSoFar = 0L
+        val rec = org.vosk.Recognizer(model, 16000f)
+        rec.setWords(true)
+        val chunk = 3200 // 100ms @16k mono s16
+        val buf = ByteArray(chunk)
+        fun addWords(json: String) {
+            for (w in parseVoskWords(json)) {
+                val ws = w.startMs + baseMs
+                if (ws >= keepFromMs - 20) out += TimedWord(ws, w.endMs + baseMs, w.word)
+            }
+        }
         try {
-            val rec = org.vosk.Recognizer(model, 16000f)
-            rec.setWords(true)
-            rec.setEndpointerDelays(0.3f, 0.6f, 1.0f)
-            // 若带 RIFF/WAVE 头则跳过，定位到 data 块
-            val dataOffset = wavDataOffset(pcmFile)
-            val totalBytes = (pcmFile.length() - dataOffset).coerceAtLeast(1)
-            val chunk = 3200 // 100ms @16k mono s16
-            val buf = ByteArray(chunk)
-            var done = 0L
-            pcmFile.inputStream().buffered().use { rawIns ->
-                if (dataOffset > 0) rawIns.skipNBytes(dataOffset)
-                val ins = rawIns
-                while (true) {
-                    if (isCancelled()) break
+            java.io.RandomAccessFile(pcmFile, "r").use { raf ->
+                raf.seek(dataOffset + readStart * 2L)
+                var remaining = (endSample - readStart) * 2L
+                while (remaining > 0 && !isCancelled()) {
+                    val toRead = minOf(chunk.toLong(), remaining).toInt()
                     var n = 0
-                    while (n < chunk) {
-                        val r = ins.read(buf, n, chunk - n)
+                    while (n < toRead) {
+                        val r = raf.read(buf, n, toRead - n)
                         if (r < 0) break
                         n += r
                     }
                     if (n <= 0) break
-                    done += n
-                    val hasEnd = rec.acceptWaveForm(buf, n)
-                    val p = (done.toFloat() / totalBytes).coerceIn(0f, 1f)
-                    onProgress(p)
-                    if (hasEnd) {
-                        allWords += parseVoskWords(rec.result)
-                        onPartial("")
-                    } else {
-                        val partial = runCatching { rec.partialResult }.getOrNull() ?: ""
-                        val pt = extractText(partial)
+                    remaining -= n
+                    // 进度只统计“目标区段”内的字节（不含前面多读的上下文）
+                    val counted = when {
+                        readSoFar + n <= skipBytes -> 0L
+                        readSoFar >= skipBytes -> n.toLong()
+                        else -> readSoFar + n - skipBytes
+                    }
+                    readSoFar += n
+                    if (counted > 0) onBytes(counted)
+                    if (rec.acceptWaveForm(buf, n)) {
+                        addWords(rec.result)
+                        onPartial?.invoke("")
+                    } else if (onPartial != null) {
+                        val pt = extractText(runCatching { rec.partialResult }.getOrNull() ?: "")
                         if (pt.isNotBlank()) onPartial(pt)
                     }
                 }
             }
-            // 收尾：finalResult
-            val finalRes = runCatching { rec.finalResult }.getOrNull() ?: ""
-            allWords += parseVoskWords(finalRes)
-            runCatching { rec.close() }
+            addWords(rec.finalResult)
         } finally {
-            runCatching { model.close() }
+            runCatching { rec.close() }
         }
-        val cues = buildCues(allWords)
-        return writeSubtitleFiles(cues, outDir, baseName)
+        return out
     }
 
     /** 带起止时间的词 */
@@ -231,14 +482,13 @@ class AsrEngine(private val context: Context) {
 
     /**
      * 用词级时间戳构建字幕行（不重叠、按语义/停顿切分）：
-     * - 一行最多约 18 个汉字或 6 秒；遇到句末标点（。！？）强制断行；
-     * - 词间停顿 > 1.1 秒也断行；
-     * - 每行 start=首词 start，end=末词 end + 0.25s 停留，并截断到下一行 start 之前（避免重叠）。
+     * - 一行最多 16 个字符、时长不超过约 5.2 秒；遇到句末标点强制断行；
+     * - 词间停顿 ≥ 600ms 视为句子结束并断行；停顿 ≥ 300ms 且当前行已有 10 字以上也断行（句间停顿更自然）；
+     * - 每行 start=首词 start，end=末词 end + 0.2s 停留（至少 0.8s），并截断到下一行 start 之前（避免重叠）。
      */
     private fun buildCues(words: List<TimedWord>): List<SubtitleCue> {
         if (words.isEmpty()) return emptyList()
         val sorted = words.sortedBy { it.startMs }
-        // 1) 先合并连续词成原始行
         data class Raw(val start: Long, var end: Long, val words: MutableList<TimedWord>)
         val raws = mutableListOf<Raw>()
         var cur = Raw(sorted.first().startMs, sorted.first().endMs, mutableListOf(sorted.first()))
@@ -249,10 +499,12 @@ class AsrEngine(private val context: Context) {
         for (i in 1 until sorted.size) {
             val w = sorted[i]
             val gap = w.startMs - cur.end
-            val nextLen = textLength(cur.words) + w.word.length
-            val curDur = cur.end - cur.start
+            val curLen = textLength(cur.words)
+            val nextLen = curLen + w.word.length
+            val newDur = w.endMs - cur.start
             val endsSentence = cur.words.lastOrNull()?.word?.lastOrNull()?.let { it in "。！？!?" } ?: false
-            val shouldBreak = gap > 900 || endsSentence || curDur > 4000 || nextLen > 12
+            val shouldBreak = gap >= 600 || (gap >= 300 && curLen >= 10) || endsSentence ||
+                (nextLen > 16 && curLen >= 4) || (newDur > 5200 && curLen >= 4)
             if (shouldBreak) {
                 flush()
                 cur = Raw(w.startMs, w.endMs, mutableListOf(w))
@@ -263,12 +515,10 @@ class AsrEngine(private val context: Context) {
         }
         flush()
         if (raws.isEmpty()) return emptyList()
-        // 2) 计算不重叠的时间区间
         val out = mutableListOf<SubtitleCue>()
         for ((i, r) in raws.withIndex()) {
             val nextStart = raws.getOrNull(i + 1)?.start ?: Long.MAX_VALUE
             var end = r.end + 200
-            // 行时长至少 0.8s（但不超过下一行起点）
             end = maxOf(end, r.start + 800)
             if (nextStart != Long.MAX_VALUE) {
                 end = minOf(end, nextStart - 30)
@@ -317,6 +567,8 @@ class AsrEngine(private val context: Context) {
         val vtt = File(outDir, "$safe.vtt")
         srt.writeText(buildSrt(cues), Charsets.UTF_8)
         vtt.writeText(buildVtt(cues), Charsets.UTF_8)
+        // 标记为当前引擎版本生成（M42 起：默认断点参数 + 并行分段 + 优化断行）
+        runCatching { File(outDir, CACHE_MARKER).writeText("2", Charsets.UTF_8) }
         return SubtitleFiles(srt, vtt, cues)
     }
 
@@ -350,9 +602,19 @@ class AsrEngine(private val context: Context) {
     /** 字幕缓存目录：filesDir/subtitles/<videoId>/ */
     fun cacheDirFor(videoId: Long): File = File(subtitleRoot, videoId.toString())
 
-    /** 读取已缓存字幕（SRT 解析成 cue 列表，用于再次打开视频时直接显示） */
+    /**
+     * 读取已缓存字幕（SRT 解析成 cue 列表，用于再次打开视频时直接显示）。
+     * 旧版引擎（M41 及以前）生成的缓存没有 [CACHE_MARKER] 标记：质量差（断句错误/漏字/多字），
+     * 读取时直接作废并删除，用户重新点「AI 识别字幕」即可得到改进后的结果。
+     */
     fun loadCached(videoId: Long): List<SubtitleCue>? {
         val dir = cacheDirFor(videoId)
+        if (!dir.isDirectory) return null
+        if (!File(dir, CACHE_MARKER).isFile) {
+            runCatching { dir.deleteRecursively() }
+            Log.i(ASR_TAG, "loadCached invalidate legacy cache video=$videoId")
+            return null
+        }
         val srt = dir.listFiles()?.firstOrNull { it.name.endsWith(".srt") } ?: return null
         if (!srt.isFile) return null
         return parseSrt(srt.readText(Charsets.UTF_8)).takeIf { it.isNotEmpty() }
