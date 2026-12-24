@@ -44,6 +44,13 @@ data class VideoUiState(
     val subtitleCues: List<SubtitleCue> = emptyList(),
     /** 字幕是否显示 */
     val subtitleVisible: Boolean = false,
+    /**
+     * 当前视频画面的方向（按视频帧宽高判断）：
+     * true=横向视频（宽>高，默认横屏播放）；false=竖向视频（高>宽，竖屏播放）；null=尚未取到宽高（按默认横屏）
+     */
+    val videoLandscape: Boolean? = null,
+    /** 是否按视频内容自动决定横竖屏（用户手动点切换按钮后为 false，切到下一个视频时恢复 true） */
+    val autoOrientation: Boolean = true,
 )
 
 /**
@@ -126,6 +133,7 @@ class VideoPlayerViewModel(private val appContext: Context) {
         _state.value = _state.value.copy(
             hasMedia = true, title = track.title, index = index, count = queue.size,
             subtitleCues = cached, subtitleVisible = cached.isNotEmpty(),
+            videoLandscape = null, autoOrientation = true,
         )
         if (hasSurface) {
             m.command("loadfile", path)
@@ -278,6 +286,14 @@ class VideoPlayerViewModel(private val appContext: Context) {
 
     fun toggleNightMode() = setNightMode(!_state.value.nightMode)
 
+    /**
+     * 用户手动切换了横竖屏：关闭「按视频内容自动」开关，保持用户选择。
+     * （切到下一个视频时 loadCurrent 会把 autoOrientation 复位为 true）
+     */
+    fun setAutoOrientation(enabled: Boolean) {
+        _state.value = _state.value.copy(autoOrientation = enabled)
+    }
+
     fun setVolume(value: Double) {
         mpv?.setPropertyDouble("volume", value.coerceIn(0.0, 130.0))
         _state.value = _state.value.copy(volume = value)
@@ -314,10 +330,15 @@ class VideoPlayerViewModel(private val appContext: Context) {
                 val dur = ((m.getPropertyDouble("duration") ?: 0.0) * 1000).toLong()
                 val pause = m.getPropertyBoolean("pause") ?: true
                 val eof = m.getPropertyBoolean("eof-reached") ?: false
+                // 视频帧宽高（mpv 的 width/height 属性，解码后帧尺寸）：用来判断横屏/竖屏视频
+                val vw = runCatching { m.getPropertyInt("width") ?: 0 }.getOrDefault(0)
+                val vh = runCatching { m.getPropertyInt("height") ?: 0 }.getOrDefault(0)
+                val detectedLandscape: Boolean? = if (vw > 0 && vh > 0 && vw != vh) vw > vh else null
                 _state.value = _state.value.copy(
                     isPlaying = !pause && !eof,
                     positionMs = if (pos > 0) pos else _state.value.positionMs,
                     durationMs = if (dur > 0) dur else _state.value.durationMs,
+                    videoLandscape = detectedLandscape ?: _state.value.videoLandscape,
                 )
                 // 播完自动下一首
                 if (eof && index != eofHandledFor && index < queue.lastIndex) {

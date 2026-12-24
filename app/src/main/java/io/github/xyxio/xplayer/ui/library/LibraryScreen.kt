@@ -792,10 +792,7 @@ private fun PlaylistListTab(
     onReorder: (List<Long>) -> Unit = {},
 ) {
     if (playlists.isEmpty()) {
-        EmptyHint(
-            title = "还没有歌单",
-            subtitle = "点右下角「新建歌单」，把喜欢的歌整理到一起",
-        )
+        EmptyHint(title = "还没有歌单")
         return
     }
     val density = LocalDensity.current
@@ -885,10 +882,7 @@ private fun PlaylistDetailTab(
         }
         HorizontalDivider()
         if (songs.isEmpty()) {
-            EmptyHint(
-                title = "歌单还是空的",
-                subtitle = "点右下角「添加歌曲」：可多选系统文件管理器里的音频文件，\n也可选择一个文件夹，把其中的歌曲与视频一起加进来",
-            )
+            EmptyHint(title = "歌单还是空的")
         } else {
             val density = LocalDensity.current
             val rowHeightPx = with(density) { 76.dp.toPx() }
@@ -1387,10 +1381,7 @@ private fun VideoPlaylistListTab(
     onReorder: (List<Long>) -> Unit = {},
 ) {
     if (playlists.isEmpty()) {
-        EmptyHint(
-            title = "还没有视频播放单",
-            subtitle = "点右下角「新建播放单」创建播放单，进入播放单后用「添加视频」从系统文件管理器选视频\n也可以点右下角的历史按钮查看最近播放",
-        )
+        EmptyHint(title = "还没有视频播放单")
         return
     }
     val density = LocalDensity.current
@@ -1480,10 +1471,7 @@ private fun VideoPlaylistDetailTab(
         }
         HorizontalDivider()
         if (videos.isEmpty()) {
-            EmptyHint(
-                title = "播放单还是空的",
-                subtitle = "点右下角按钮，从手机视频里挑选视频加入播放单",
-            )
+            EmptyHint(title = "播放单还是空的")
         } else {
             val density = LocalDensity.current
             val rowHeightPx = with(density) { 76.dp.toPx() }
@@ -1545,10 +1533,7 @@ private fun RecentVideosTab(
         }
         HorizontalDivider()
         if (videos.isEmpty()) {
-            EmptyHint(
-                title = "还没有播放记录",
-                subtitle = "在播放单里点开一个视频，就会出现在这里",
-            )
+            EmptyHint(title = "还没有播放记录")
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
                 itemsIndexed(videos, key = { _, v -> v.id }) { i, video ->

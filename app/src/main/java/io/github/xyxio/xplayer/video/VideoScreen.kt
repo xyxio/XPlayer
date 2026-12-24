@@ -25,6 +25,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -149,6 +157,19 @@ fun VideoScreen(
             viewModel.release()
             // 退出视频页时恢复默认方向（媒体库等页面保持竖屏/系统默认）
             runCatching { findActivity(context)?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+        }
+    }
+
+    // 默认横屏播放：根据视频帧宽高自动决定横/竖屏（横向视频→横屏、竖向视频→竖屏；宽高未知时先按横屏）
+    // 用户手动点过切换按钮后 autoOrientation=false，尊重用户选择直到切到下一个视频
+    LaunchedEffect(state.hasMedia, state.autoOrientation, state.videoLandscape, isLandscape) {
+        if (!state.hasMedia || !state.autoOrientation) return@LaunchedEffect
+        val activity = findActivity(context) ?: return@LaunchedEffect
+        val wantLandscape = state.videoLandscape ?: true
+        val target = if (wantLandscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        if (activity.requestedOrientation != target) {
+            runCatching { activity.requestedOrientation = target }
         }
     }
 
@@ -310,7 +331,9 @@ fun VideoScreen(
         if (controlsVisible) {
             Column(Modifier.fillMaxSize()) {
                 Row(
-                    Modifier.fillMaxWidth().background(Color(0x66000000)),
+                    Modifier.fillMaxWidth().background(Color(0x66000000))
+                        // 顶栏避让系统状态栏（时间/信号/电量图标），避免重叠
+                        .statusBarsPadding(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White) }
@@ -332,21 +355,6 @@ fun VideoScreen(
                             )
                         }
                     }
-                    // 横竖屏切换：竖屏 → 横屏，横屏 → 竖屏
-                    IconButton(onClick = {
-                        val activity = findActivity(context)
-                        activity?.requestedOrientation = if (isLandscape) {
-                            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                        } else {
-                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                        }
-                    }) {
-                        Icon(
-                            Icons.Default.ScreenRotation,
-                            contentDescription = if (isLandscape) "切换为竖屏" else "切换为横屏",
-                            tint = Color.White,
-                        )
-                    }
                     // 夜间模式开关
                     IconButton(onClick = { viewModel.toggleNightMode() }) {
                         Icon(
@@ -365,7 +373,7 @@ fun VideoScreen(
                     }
                 }
                 Box(Modifier.weight(1f))
-                Column(Modifier.background(Color(0x66000000))) {
+                Column(Modifier.background(Color(0x66000000)).navigationBarsPadding()) {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -377,19 +385,41 @@ fun VideoScreen(
                         progress = { if (state.durationMs > 0) state.positionMs.toFloat() / state.durationMs else 0f },
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     )
-                    Row(
-                        Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(onClick = { viewModel.seekBy(-10.0) }) { Icon(Icons.Default.Replay10, "后退10秒", tint = Color.White) }
-                        IconButton(onClick = { viewModel.togglePause() }) {
+                    Box(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                        Row(
+                            Modifier.align(Alignment.Center),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(onClick = { viewModel.seekBy(-10.0) }) { Icon(Icons.Default.Replay10, "后退10秒", tint = Color.White) }
+                            IconButton(onClick = { viewModel.togglePause() }) {
+                                Icon(
+                                    if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    "播放/暂停", tint = Color.White, modifier = Modifier.size(40.dp),
+                                )
+                            }
+                            IconButton(onClick = { viewModel.seekBy(10.0) }) { Icon(Icons.Default.Forward10, "前进10秒", tint = Color.White) }
+                        }
+                        // 横竖屏切换按钮：放在控制栏右下角（远离系统状态栏与顶栏）
+                        IconButton(
+                            onClick = {
+                                val activity = findActivity(context)
+                                activity?.requestedOrientation = if (isLandscape) {
+                                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                } else {
+                                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                }
+                                // 手动切换后不再按视频内容自动改方向（切到下一个视频时恢复自动）
+                                viewModel.setAutoOrientation(false)
+                            },
+                            modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp),
+                        ) {
                             Icon(
-                                if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                "播放/暂停", tint = Color.White, modifier = Modifier.size(40.dp),
+                                Icons.Default.ScreenRotation,
+                                contentDescription = if (isLandscape) "切换为竖屏" else "切换为横屏",
+                                tint = Color.White,
                             )
                         }
-                        IconButton(onClick = { viewModel.seekBy(10.0) }) { Icon(Icons.Default.Forward10, "前进10秒", tint = Color.White) }
                     }
                 }
             }
