@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -306,6 +305,7 @@ fun LibraryScreen(
     val drawerScope = rememberCoroutineScope()
     var drawerOffset by remember(drawerWidthPx) { mutableFloatStateOf(-drawerWidthPx) }
     val drawerIsOpen = drawerOffset > -drawerWidthPx + 2f
+    val pagerState = androidx.compose.foundation.pager.rememberPagerState { 2 }
     val animateDrawerTo: (Float) -> Unit = { target ->
         val start = drawerOffset
         drawerScope.launch {
@@ -396,7 +396,7 @@ fun LibraryScreen(
 
             // 对称 2 页 Pager：0=音乐（歌单列表→歌单详情） 1=视频（播放单列表→最近播放→播放单详情）。
             // 音乐页与视频页左右滑动互相切换；SegmentedButton 点击与滑动双向同步
-            val pagerState = androidx.compose.foundation.pager.rememberPagerState { 2 }
+            // （pagerState 声明在外层 BoxWithConstraints，供歌单页全页右滑手柄程序化切页）
             LaunchedEffect(kind) {
                 val target = if (kind == MediaKind.VIDEO) 1 else 0
                 if (pagerState.currentPage != target) pagerState.scrollToPage(target)
@@ -488,13 +488,14 @@ fun LibraryScreen(
         }
     }
 
-    // ---- 左边缘右滑热区：只在音乐歌单列表页可用 ----
+    // ---- 歌单列表页全页右滑热区：拉出音乐设置抽屉 ----
     if (isAudio && selectedPlaylist == null && !selection.active) {
-        LeftEdgeDrawerHandle(
+        PlaylistPageSwipeHandle(
             drawerWidthPx = drawerWidthPx,
             currentOffset = { drawerOffset },
             onOffsetChange = { drawerOffset = it },
             onSettle = animateDrawerTo,
+            onSwipeLeft = { drawerScope.launch { pagerState.animateScrollToPage(1) } },
         )
     }
 
@@ -2049,30 +2050,27 @@ private fun AddToVideoPlaylistDialog(
 }
 
 /**
- * 音乐设置抽屉（约 3/4 屏高的 ModalBottomSheet）：
- * 当前只有「歌词文件夹」管理——添加/移除用于歌词检索的文件夹（含子目录，.lrc）。
- */
-/**
- * 左侧边缘右滑拉出手柄（参考 APlayer 左侧导航抽屉）：
- * - 宽 56dp、高 200dp（Android 系统规定单侧边缘的手势排除区总高上限 200dp，超出会被忽略）；
- * - `systemGestureExclusion()` 把这条窄条从系统「左边缘返回手势」中排除，保证左缘右滑真正交给抽屉；
- * - 只响应「向右」滑动手势（跟随手指拉出抽屉）；若是「向左」滑则不消费事件，保留其它横向手势。
+ * 歌单列表页全页右滑拉出手柄（参考 APlayer 左侧导航抽屉）：
+ * - 覆盖歌单列表页整个区域，任意位置向右滑都能拉出抽屉（不再局限左边缘窄条）；
+ * - 竖向滚动由方向判定保护（位移超过 touchSlop 时判定主方向：横向主导且向右才消费拉抽屉，竖滚不消费、照常交给下层）；
+ * - 主方向为「向左」时程序化切到视频页（全页热区会先于 Pager 收到事件，直接调用 onSwipeLeft 委托 pagerState 切页）；
+ * - 不使用 systemGestureExclusion：全页热区超出系统单侧排除区上限（200dp），且中部滑动不涉及系统返回手势。
  */
 @Composable
-private fun androidx.compose.foundation.layout.BoxScope.LeftEdgeDrawerHandle(
+private fun androidx.compose.foundation.layout.BoxScope.PlaylistPageSwipeHandle(
     drawerWidthPx: Float,
     currentOffset: () -> Float,
     onOffsetChange: (Float) -> Unit,
     onSettle: (Float) -> Unit,
+    onSwipeLeft: () -> Unit,
 ) {
     val currentOnOffset by androidx.compose.runtime.rememberUpdatedState(onOffsetChange)
     val currentOffsetProvider by androidx.compose.runtime.rememberUpdatedState(currentOffset)
     val currentOnSettle by androidx.compose.runtime.rememberUpdatedState(onSettle)
+    val currentOnSwipeLeft by androidx.compose.runtime.rememberUpdatedState(onSwipeLeft)
     Box(
         modifier = Modifier
-            .align(Alignment.CenterStart)
-            .size(width = 56.dp, height = 200.dp)
-            .systemGestureExclusion()
+            .fillMaxSize()
             .pointerInput(drawerWidthPx) {
                 awaitPointerEventScope {
                     val slop = viewConfiguration.touchSlop
@@ -2087,6 +2085,7 @@ private fun androidx.compose.foundation.layout.BoxScope.LeftEdgeDrawerHandle(
                         val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
                         tracker.addPosition(down.uptimeMillis, down.position)
                         var totalDx = 0f
+                        var totalDy = 0f
                         var dragging = false
                         var finished = false
                         while (!finished) {
@@ -2094,14 +2093,18 @@ private fun androidx.compose.foundation.layout.BoxScope.LeftEdgeDrawerHandle(
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             tracker.addPosition(change.uptimeMillis, change.position)
                             val dx = change.position.x - change.previousPosition.x
+                            val dy = change.position.y - change.previousPosition.y
                             if (!dragging) {
                                 totalDx += dx
-                                if (abs(totalDx) > slop) {
-                                    if (totalDx > 0f) {
+                                totalDy += dy
+                                if (abs(totalDx) > slop || abs(totalDy) > slop) {
+                                    // 方向判定：横向且向右才拉抽屉；竖向（滚列表）或向左都交还下层
+                                    if (abs(totalDx) > abs(totalDy) && totalDx > 0f) {
                                         dragging = true
                                         change.consume()
                                         currentOnOffset((currentOffsetProvider() + totalDx).coerceIn(-drawerWidthPx, 0f))
                                     } else {
+                                        if (totalDx < 0f && abs(totalDx) > abs(totalDy)) currentOnSwipeLeft()
                                         finished = true
                                     }
                                 }
@@ -2112,7 +2115,9 @@ private fun androidx.compose.foundation.layout.BoxScope.LeftEdgeDrawerHandle(
                             if (change.changedToUp() || !change.pressed) {
                                 if (dragging) {
                                     val vx = tracker.calculateVelocity().x
-                                    val open = vx > 600f || (vx > -600f && currentOffsetProvider() > -drawerWidthPx * 0.5f)
+                                    // 拉出超过 40% 或仍有向右速度即视为打开（input swipe 产生的 MOVE 帧少，
+                                    // 末速度常被低估；阈值过严会出现「差一点过半被收回」的体验）
+                                    val open = vx > 400f || currentOffsetProvider() > -drawerWidthPx * 0.6f
                                     currentOnSettle(if (open) 0f else -drawerWidthPx)
                                 }
                                 finished = true
