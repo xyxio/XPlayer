@@ -49,7 +49,6 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Tune
@@ -306,7 +305,6 @@ fun LibraryScreen(
     val density = LocalDensity.current
     val drawerScope = rememberCoroutineScope()
     var drawerOffset by remember(drawerWidthPx) { mutableFloatStateOf(-drawerWidthPx) }
-    var drawerPage by remember { mutableIntStateOf(0) }
     val drawerIsOpen = drawerOffset > -drawerWidthPx + 2f
     val animateDrawerTo: (Float) -> Unit = { target ->
         val start = drawerOffset
@@ -317,8 +315,7 @@ fun LibraryScreen(
         }
     }
     androidx.activity.compose.BackHandler(enabled = drawerIsOpen) {
-        if (drawerPage != 0) drawerPage = 0
-        else animateDrawerTo(-drawerWidthPx)
+        animateDrawerTo(-drawerWidthPx)
     }
 
     Scaffold(
@@ -523,9 +520,6 @@ fun LibraryScreen(
                 .shadow(16.dp),
         ) {
             MusicDrawerContent(
-                drawerPage = drawerPage,
-                onPageChange = { drawerPage = it },
-                nowPlayingTitle = nowPlaying.title.takeIf { nowPlaying.hasMedia },
                 lyricFolders = lyricFolders,
                 onAddFolder = { lyricFolderPicker.launch(null) },
                 onRemoveFolder = { viewModel.removeLyricFolder(it) },
@@ -2131,16 +2125,13 @@ private fun androidx.compose.foundation.layout.BoxScope.LeftEdgeDrawerHandle(
 }
 
 /**
- * 音乐设置左侧抽屉内容（宽占屏 3/4、全高）：
- * - 菜单页：头部色块（图标 + 「音乐」+ 正在播放/说明）+ 菜单项「设置」（歌词文件夹设置）；
- * - 设置页（点「设置」进入，或返回键退回菜单页）：「歌词文件夹」设置项（列表 + 添加 + × 移除）；
- * - 支持在抽屉本体上向左滑收回。
+ * 音乐设置左侧抽屉内容（宽占屏 3/4、全高，单页直接是歌词文件夹设置）：
+ * - 头部色块：音符图标 + 「音乐」标题 + 右侧 × 关闭；
+ * - 正文：「歌词文件夹」列表（× 移除）+ 添加按钮 + 底部「完成」；
+ * - 支持在抽屉本体上向左滑收回；返回键 / 遮罩点击也关闭。
  */
 @Composable
 private fun MusicDrawerContent(
-    drawerPage: Int,
-    onPageChange: (Int) -> Unit,
-    nowPlayingTitle: String?,
     lyricFolders: LyricFolderSettings,
     onAddFolder: () -> Unit,
     onRemoveFolder: (String) -> Unit,
@@ -2163,170 +2154,110 @@ private fun MusicDrawerContent(
                 }
             },
     ) {
-        if (drawerPage == 0) {
-            // 头部色块（对齐参考图顶部蓝色卡片区；避开状态栏时钟区域）
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.primaryContainer)
-                    .statusBarsPadding()
-                    .padding(horizontal = 24.dp, vertical = 28.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Default.MusicNote,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(36.dp),
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        "音乐",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                }
-                Spacer(Modifier.height(20.dp))
-                Surface(
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        if (nowPlayingTitle != null) "正在播放：$nowPlayingTitle" else "歌词与曲库设置",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-            DrawerMenuRow(
-                title = "设置",
-                subtitle = "歌词文件夹检索",
-                onClick = { onPageChange(1) },
+        // 头部色块（避开状态栏时钟区域）：图标 + 标题 + × 关闭
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.primaryContainer)
+                .statusBarsPadding()
+                .padding(start = 24.dp, end = 8.dp, top = 20.dp, bottom = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Default.MusicNote,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(36.dp),
             )
-        } else {
-            // 设置子页：顶部返回 + 歌词文件夹管理
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(start = 4.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = { onPageChange(0) }) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                }
-                Text(
-                    "设置",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
+            Spacer(Modifier.width(12.dp))
+            Text(
+                "音乐",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = onClose) {
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = "关闭",
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
             }
-            HorizontalDivider()
-            Column(
-                Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+        }
+
+        // 正文：歌词文件夹设置
+        Column(
+            Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("歌词文件夹", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "从这些文件夹（含子文件夹）自动检索 .lrc 歌词，按歌名匹配",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                Column(Modifier.weight(1f)) {
+                    Text("歌词文件夹", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "${lyricFolders.folders.size} 个",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
+                        "从这些文件夹（含子文件夹）自动检索 .lrc 歌词，按歌名匹配",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Spacer(Modifier.height(12.dp))
-                if (lyricFolders.folders.isEmpty()) {
-                    Text(
-                        "还没有添加歌词文件夹",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 8.dp),
-                    )
-                } else {
-                    lyricFolders.folders.forEach { uriStr ->
-                        val name = remember(uriStr) { lyricFolderDisplayName(uriStr) }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                        ) {
-                            Icon(
-                                Icons.Default.Folder,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Text(
-                                name,
-                                style = MaterialTheme.typography.bodyLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            IconButton(onClick = { onRemoveFolder(uriStr) }) {
-                                Icon(Icons.Default.Close, contentDescription = "移除", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                Text(
+                    "${lyricFolders.folders.size} 个",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            if (lyricFolders.folders.isEmpty()) {
+                Text(
+                    "还没有添加歌词文件夹",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+            } else {
+                lyricFolders.folders.forEach { uriStr ->
+                    val name = remember(uriStr) { lyricFolderDisplayName(uriStr) }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.Folder,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            name,
+                            style = MaterialTheme.typography.bodyLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = { onRemoveFolder(uriStr) }) {
+                            Icon(Icons.Default.Close, contentDescription = "移除", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
-                OutlinedButton(
-                    onClick = onAddFolder,
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text("添加歌词文件夹")
-                }
             }
-            HorizontalDivider()
-            TextButton(onClick = onClose, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                Text("完成")
+            OutlinedButton(
+                onClick = onAddFolder,
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("添加歌词文件夹")
             }
         }
-    }
-}
-
-@Composable
-private fun DrawerMenuRow(title: String, subtitle: String?, onClick: () -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 24.dp, vertical = 18.dp),
-    ) {
-        Icon(
-            Icons.Default.Settings,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(28.dp),
-        )
-        Spacer(Modifier.width(20.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            if (subtitle != null) {
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+        HorizontalDivider()
+        TextButton(onClick = onClose, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+            Text("完成")
         }
-        Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
