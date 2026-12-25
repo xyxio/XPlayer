@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,6 +54,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -58,6 +62,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -83,6 +88,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -94,6 +100,7 @@ import androidx.compose.ui.unit.dp
 import io.github.xyxio.xplayer.data.db.MediaTrack
 import io.github.xyxio.xplayer.data.db.PlaylistWithCount
 import io.github.xyxio.xplayer.data.prefs.SongDisplaySettings
+import io.github.xyxio.xplayer.data.prefs.LyricFolderSettings
 import io.github.xyxio.xplayer.data.prefs.VideoDisplaySettings
 import io.github.xyxio.xplayer.data.repo.MediaRepository
 import io.github.xyxio.xplayer.domain.MediaKind
@@ -160,6 +167,7 @@ fun LibraryScreen(
     val trimState by viewModel.trimState.collectAsState()
     val videoImportState by viewModel.videoImportState.collectAsState()
     val folderImportState by viewModel.folderImportState.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     LaunchedEffect(importState) {
         importState?.let {
@@ -205,6 +213,23 @@ fun LibraryScreen(
     var deleteSongTarget by remember { mutableStateOf<MediaTrack?>(null) }
     var showDisplaySettings by remember { mutableStateOf(false) }
     var showVideoDisplaySettings by remember { mutableStateOf(false) }
+    // 音乐设置抽屉（音乐页右边缘左滑拉出，约 3/4 高）：歌词文件夹管理
+    var showMusicSettings by remember { mutableStateOf(false) }
+    val lyricFolders by viewModel.lyricFolders.collectAsState()
+    // 歌词文件夹选择器（OpenDocumentTree；授权在回调里持久化）
+    val lyricFolderPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri ->
+        if (treeUri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+            viewModel.addLyricFolder(treeUri)
+        }
+    }
     // 视频播放单 / 最近播放 弹窗状态
     var showCreateVideoPlaylist by remember { mutableStateOf(false) }
     var pendingVideoTracks by remember { mutableStateOf<List<MediaTrack>>(emptyList()) }
@@ -355,87 +380,121 @@ fun LibraryScreen(
                 val k = if (pagerState.currentPage == 1) MediaKind.VIDEO else MediaKind.AUDIO
                 if (kind != k) viewModel.setKind(k)
             }
-            androidx.compose.foundation.pager.HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                // 歌单详情 / 播放单详情 / 最近播放页内禁止左右滑切页（应先用返回键退出子层级），两侧对称
-                userScrollEnabled = !((kind == MediaKind.VIDEO && (inVideoDetail || inRecentVideos)) || (isAudio && inPlaylistDetail)),
-            ) { page ->
-                when (page) {
-                    // 音乐页（与视频页对称）：根页 = 歌单列表，进入后 = 歌单详情（歌曲列表）
-                    0 -> {
-                        val pid = selectedPlaylist
-                        if (pid == null) {
-                            PlaylistListTab(
-                                playlists = playlists,
-                                onOpen = { viewModel.openPlaylist(it) },
-                                onRename = { renameTarget = it },
-                                onDelete = { deleteTarget = it },
-                                onReorder = { ids -> viewModel.reorderPlaylists(ids) },
+            // 音乐页右边缘「左滑拉出设置」手势条：28dp 宽透明热区，横向左拖 ≥72dp 或点击打开音乐设置抽屉（约 3/4 高的 ModalBottomSheet）
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                androidx.compose.foundation.pager.HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize(),
+                    // 歌单详情 / 播放单详情 / 最近播放页内禁止左右滑切页（应先用返回键退出子层级），两侧对称
+                    userScrollEnabled = !((kind == MediaKind.VIDEO && (inVideoDetail || inRecentVideos)) || (isAudio && inPlaylistDetail)),
+                ) { page ->
+                    when (page) {
+                        // 音乐页（与视频页对称）：根页 = 歌单列表，进入后 = 歌单详情（歌曲列表）
+                        0 -> {
+                            val pid = selectedPlaylist
+                            if (pid == null) {
+                                PlaylistListTab(
+                                    playlists = playlists,
+                                    onOpen = { viewModel.openPlaylist(it) },
+                                    onRename = { renameTarget = it },
+                                    onDelete = { deleteTarget = it },
+                                    onReorder = { ids -> viewModel.reorderPlaylists(ids) },
+                                )
+                            } else {
+                                PlaylistDetailTab(
+                                    name = selectedPlaylistName,
+                                    songs = playlistSongs,
+                                    display = display,
+                                    onOpenDisplaySettings = { showDisplaySettings = true },
+                                    onBack = { viewModel.closePlaylist() },
+                                    onPlay = audioPlay,
+                                    onRemove = { track -> viewModel.removeFromPlaylist(pid, track.id) },
+                                    onReorder = { ids -> viewModel.reorderPlaylistSongs(pid, ids) },
+                                    selectionMode = selection.active,
+                                    selectedIds = selection.ids,
+                                    onEnterSelection = { id -> selection.enter(id) },
+                                    onToggleSelect = { id -> selection.toggle(id) },
+                                    onSelectAll = { selection.setAll(playlistSongs.map { it.id }.toSet()) },
+                                    onClearSelection = { selection.clear() },
+                                    onExitSelection = { selection.exit() },
+                                    onBatchRemove = { tracks -> batchRemoveTracks = tracks },
+                                    onBatchAdd = { tracks -> batchAddTracks = tracks },
+                                )
+                            }
+                        }
+                        // 视频页：无导航栏，只有「视频播放单」；右下角为最近播放 + 新建播放单
+                        else -> when {
+                            inRecentVideos -> RecentVideosTab(
+                                videos = recentVideos,
+                                display = videoDisplay,
+                                onBack = { viewModel.closeRecentVideos() },
+                                onPlay = { list, idx -> onPlay(list, idx) },
                             )
-                        } else {
-                            PlaylistDetailTab(
-                                name = selectedPlaylistName,
-                                songs = playlistSongs,
-                                display = display,
-                                onOpenDisplaySettings = { showDisplaySettings = true },
-                                onBack = { viewModel.closePlaylist() },
-                                onPlay = audioPlay,
-                                onRemove = { track -> viewModel.removeFromPlaylist(pid, track.id) },
-                                onReorder = { ids -> viewModel.reorderPlaylistSongs(pid, ids) },
+                            inVideoDetail -> VideoPlaylistDetailTab(
+                                name = selectedVideoPlaylistName,
+                                videos = videoPlaylistSongs,
+                                display = videoDisplay,
+                                onOpenDisplaySettings = { showVideoDisplaySettings = true },
+                                onBack = { viewModel.closeVideoPlaylist() },
+                                onPlay = { list, idx -> onPlay(list, idx) },
+                                onRemove = { track -> videoRemoveTarget = selectedVideoPlaylist!! to track },
+                                onReorder = { ids -> viewModel.reorderPlaylistSongs(selectedVideoPlaylist!!, ids) },
                                 selectionMode = selection.active,
                                 selectedIds = selection.ids,
                                 onEnterSelection = { id -> selection.enter(id) },
                                 onToggleSelect = { id -> selection.toggle(id) },
-                                onSelectAll = { selection.setAll(playlistSongs.map { it.id }.toSet()) },
+                                onSelectAll = { selection.setAll(videoPlaylistSongs.map { it.id }.toSet()) },
                                 onClearSelection = { selection.clear() },
                                 onExitSelection = { selection.exit() },
                                 onBatchRemove = { tracks -> batchRemoveTracks = tracks },
                                 onBatchAdd = { tracks -> batchAddTracks = tracks },
                             )
+                            else -> VideoPlaylistListTab(
+                                playlists = videoPlaylists,
+                                onOpen = { viewModel.openVideoPlaylist(it) },
+                                onRename = { videoRenameTarget = it },
+                                onDelete = { videoDeleteTarget = it },
+                                onReorder = { ids -> viewModel.reorderPlaylists(ids) },
+                            )
                         }
                     }
-                    // 视频页：无导航栏，只有「视频播放单」；右下角为最近播放 + 新建播放单
-                    else -> when {
-                        inRecentVideos -> RecentVideosTab(
-                            videos = recentVideos,
-                            display = videoDisplay,
-                            onBack = { viewModel.closeRecentVideos() },
-                            onPlay = { list, idx -> onPlay(list, idx) },
-                        )
-                        inVideoDetail -> VideoPlaylistDetailTab(
-                            name = selectedVideoPlaylistName,
-                            videos = videoPlaylistSongs,
-                            display = videoDisplay,
-                            onOpenDisplaySettings = { showVideoDisplaySettings = true },
-                            onBack = { viewModel.closeVideoPlaylist() },
-                            onPlay = { list, idx -> onPlay(list, idx) },
-                            onRemove = { track -> videoRemoveTarget = selectedVideoPlaylist!! to track },
-                            onReorder = { ids -> viewModel.reorderPlaylistSongs(selectedVideoPlaylist!!, ids) },
-                            selectionMode = selection.active,
-                            selectedIds = selection.ids,
-                            onEnterSelection = { id -> selection.enter(id) },
-                            onToggleSelect = { id -> selection.toggle(id) },
-                            onSelectAll = { selection.setAll(videoPlaylistSongs.map { it.id }.toSet()) },
-                            onClearSelection = { selection.clear() },
-                            onExitSelection = { selection.exit() },
-                            onBatchRemove = { tracks -> batchRemoveTracks = tracks },
-                            onBatchAdd = { tracks -> batchAddTracks = tracks },
-                        )
-                        else -> VideoPlaylistListTab(
-                            playlists = videoPlaylists,
-                            onOpen = { viewModel.openVideoPlaylist(it) },
-                            onRename = { videoRenameTarget = it },
-                            onDelete = { videoDeleteTarget = it },
-                            onReorder = { ids -> viewModel.reorderPlaylists(ids) },
-                        )
-                    }
+                }
+                // 右边缘手势热区：只在音乐根页显示（歌单详情内有返回手势，避免冲突）
+                if (isAudio && selectedPlaylist == null && !selection.active) {
+                    var dragTotal by remember { mutableStateOf(0f) }
+                    Box(
+                        Modifier
+                            .align(Alignment.CenterEnd)
+                            .fillMaxHeight()
+                            .width(28.dp)
+                            .pointerInput(Unit) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { dragTotal = 0f },
+                                    onDragEnd = { if (dragTotal <= -72f) showMusicSettings = true; dragTotal = 0f },
+                                    onDragCancel = { dragTotal = 0f },
+                                ) { change, dragAmount ->
+                                    change.consume()
+                                    dragTotal += dragAmount
+                                }
+                            }
+                            .clickable { showMusicSettings = true },
+                    )
                 }
             }
         }
     }
 
     // ---------- 弹窗 ----------
+    // 音乐设置抽屉（右缘左滑/点击热区拉出，约 3/4 屏高）：歌词文件夹管理
+    if (showMusicSettings) {
+        MusicSettingsSheet(
+            lyricFolders = lyricFolders,
+            onAddFolder = { lyricFolderPicker.launch(null) },
+            onRemoveFolder = { viewModel.removeLyricFolder(it) },
+            onDismiss = { showMusicSettings = false },
+        )
+    }
+
     if (showDisplaySettings) {
         SongDisplaySettingsDialog(
             settings = display,
@@ -720,6 +779,20 @@ private fun RowSeparator() {
         thickness = 0.5.dp,
         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
     )
+}
+
+/**
+ * 列表行尾图标组（删除按钮 + 拖拽手柄等）：固定 88dp 宽、间距 0，使每行图标竖向对齐一致。
+ * 之前删除按钮 48dp + 手柄 40dp 排在一起会因行内 spacing 不同而错位。
+ */
+@Composable
+private fun TrailingIcons(content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.width(88.dp),
+    ) {
+        content()
+    }
 }
 
 /**
@@ -1098,18 +1171,20 @@ private fun PlaylistDetailTab(
                                 onLongClick = { onEnterSelection(track.id) },
                                 onClick = { onPlay(songs, songs.indexOf(track)) },
                                 trailing = {
-                                    IconButton(onClick = { onRemove(track) }) {
-                                        Icon(
-                                            Icons.Default.Delete,
-                                            contentDescription = "移出歌单",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    TrailingIcons {
+                                        IconButton(onClick = { onRemove(track) }) {
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = "移出歌单",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        DragHandle(
+                                            onDragStart = { reorder.onDragStart(i) },
+                                            onDrag = { dy -> reorder.onDrag(dy) },
+                                            onDragEnd = { reorder.onDragEnd() },
                                         )
                                     }
-                                    DragHandle(
-                                        onDragStart = { reorder.onDragStart(i) },
-                                        onDrag = { dy -> reorder.onDrag(dy) },
-                                        onDragEnd = { reorder.onDragEnd() },
-                                    )
                                 },
                             )
                         }
@@ -1754,13 +1829,15 @@ private fun VideoPlaylistDetailTab(
                                 onLongClick = { onEnterSelection(video.id) },
                                 onClick = { onPlay(videos, i) },
                                 trailing = {
-                                    // 更多菜单（⋮）：移出播放单等操作（后续可扩展），删除走二次确认
-                                    VideoTrackMenu(onRemove = { onRemove(video) })
-                                    DragHandle(
-                                        onDragStart = { reorder.onDragStart(i) },
-                                        onDrag = { dy -> reorder.onDrag(dy) },
-                                        onDragEnd = { reorder.onDragEnd() },
-                                    )
+                                    TrailingIcons {
+                                        // 更多菜单（⋮）：移出播放单等操作（后续可扩展），删除走二次确认
+                                        VideoTrackMenu(onRemove = { onRemove(video) })
+                                        DragHandle(
+                                            onDragStart = { reorder.onDragStart(i) },
+                                            onDrag = { dy -> reorder.onDrag(dy) },
+                                            onDragEnd = { reorder.onDragEnd() },
+                                        )
+                                    }
                                 },
                             )
                         }
@@ -1934,6 +2011,103 @@ private fun AddToVideoPlaylistDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
     )
 }
+
+/**
+ * 音乐设置抽屉（约 3/4 屏高的 ModalBottomSheet）：
+ * 当前只有「歌词文件夹」管理——添加/移除用于歌词检索的文件夹（含子目录，.lrc/.lyr）。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MusicSettingsSheet(
+    lyricFolders: LyricFolderSettings,
+    onAddFolder: () -> Unit,
+    onRemoveFolder: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val targetHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.75f).dp
+    val sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .height(targetHeight)
+                .padding(horizontal = 16.dp),
+        ) {
+            Text(
+                "音乐设置",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "歌词文件夹",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                "从这些文件夹（含子文件夹）自动检索 .lrc / .lyr 歌词，按歌名匹配；不复制文件。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            if (lyricFolders.folders.isEmpty()) {
+                Text(
+                    "还没有添加歌词文件夹",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+            } else {
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    lyricFolders.folders.forEach { uriStr ->
+                        val name = remember(uriStr) { lyricFolderDisplayName(uriStr) }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.Folder,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                name,
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(onClick = { onRemoveFolder(uriStr) }) {
+                                Icon(Icons.Default.Close, contentDescription = "移除", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+            OutlinedButton(
+                onClick = onAddFolder,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("添加歌词文件夹")
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+/** 从 treeUri 提取歌词文件夹的显示名（最后一段路径，URL 解码后可读） */
+private fun lyricFolderDisplayName(treeUriStr: String): String = runCatching {
+    val uri = android.net.Uri.parse(treeUriStr)
+    val docId = android.provider.DocumentsContract.getTreeDocumentId(uri) ?: ""
+    val raw = docId.substringAfterLast(':', docId)
+    java.net.URLDecoder.decode(raw.replace("+", "%2B"), "UTF-8")
+}.getOrDefault(treeUriStr)
 
 /**
  * 多选模式底部操作栏（歌单详情 / 播放单详情共用，对称）：

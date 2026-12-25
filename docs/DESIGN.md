@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1~M42 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮、M31 视频显示设置、M32 视频行更多菜单+移出确认、M33 返回音乐侧逻辑修正、M34 横竖屏切换、M35 对称导航+文件夹添加、M36 自动横竖屏+状态栏避让+空态精简、M37 视频控制栏单行透明重做、M38 视频播放页返回键修复、M39 导入按名称排序+拖拽落位重做、M40 批量多选操作、M41 视频标题取真实文件名、M42 AI 字幕引擎改进 均装机验证）· 最后更新 2026-12-25
+> 状态：M1~M43 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮、M31 视频显示设置、M32 视频行更多菜单+移出确认、M33 返回音乐侧逻辑修正、M34 横竖屏切换、M35 对称导航+文件夹添加、M36 自动横竖屏+状态栏避让+空态精简、M37 视频控制栏单行透明重做、M38 视频播放页返回键修复、M39 导入按名称排序+拖拽落位重做、M40 批量多选操作、M41 视频标题取真实文件名、M42 AI 字幕引擎改进、M43 歌词文件夹与音乐设置抽屉+UI 微调 均装机验证）· 最后更新 2026-12-25
 
 ## 1. 目标与边界
 
@@ -229,3 +229,25 @@ MediaTrack.coverPath  String?  // 内嵌封面缓存绝对路径（filesDir/cove
     - 缓存作废/复用：安装最终构建后打开 `speech_test`，日志 `loadCached invalidate legacy cache video=129`，旧 129/154 目录被删、面板显示「本视频还没有字幕…」；重新识别后目录出现 `.engine-2`、`speech_test.srt`（6 行）；退出重进视频自动显示新字幕（面板「已生成 6 行字幕（离线识别·已缓存）」）；`speech_long` 同样作废旧缓存并重新生成 18 行 ✅。
   - 已知局限：内置 `vosk-model-small-cn-0.22` 仅 42MB（解压 66MB）、中文小模型能力有限——偶发同音字（如「字幕→字母」「侧目」）、英文品牌「XPlayer」会被识别成「播放器」；长语音并行时个别句子取决于切点上下文。本次在不增大安装包（仍 195MB）、不引入新依赖的前提下把参数与流程优化到位；若还需更高准确率，后续可评估替换为更大中文模型或 sherpa-onnx + SenseVoice/Paraformer（模型约 100–250MB，集成成本与包体都会明显增加）。旧缓存作废后不会自动后台重跑，需要用户再点一次「AI 识别字幕」。
   - 修改文件：`video/asr/AsrEngine.kt`（主要）、`video/VideoPlayerViewModel.kt`（extractPcm 传 `track.durationMs`/`isCancelled`、finally 清理 PCM、取消后跳过识别）、`video/VideoScreen.kt`（空态文案）、`README.md`、`docs/DESIGN.md`。备份于 `C:\Users\ADXYX\.dsh\备份\通用\xplayer-m42-asr-improve-20261225\`。
+- **M43 音乐设置抽屉 + 歌词文件夹检索 + 图标对齐/返回键微调**：
+  - 需求（用户）：① 歌词文件放哪合适，不强制统一文件夹，改为「音乐页左滑拉出一个设置界面」，其中指定 lrc 检索文件夹（可多个）；② 设置面板不需要整页覆盖，3/4 屏高即可；③ 歌单详情行尾的删除图标与拖拽手柄（≡）竖向再对齐；④ 歌曲播放详情页左上角返回图标再左对齐一点。
+  - 歌词文件夹持久化（新文件 `data/prefs/LyricFolderSettings.kt`）：`LyricFolderStore`（`by preferencesDataStore(name = "lyric_folders")`，key=`folders`，按 `\n` 分隔多 URI），提供 `settings: Flow<LyricFolderSettings>`、`add(treeUri)`（去重）、`remove(uriStr)`、`get(context)` 单例。`LibraryViewModel` 新增构造参数 `lyricFolderStore`（`MainActivity` 传入）与 `lyricFolders: StateFlow`、`addLyricFolder`、`removeLyricFolder`。
+  - 歌词检索（`LyricFinder`）：优先级保持 `lyricPath`（导入时复制的私有歌词）→ 同目录 4 种候选 `.lrc` 文件名直读 → MediaStore 全局查 `DISPLAY_NAME` → **第 4 步：`findInConfiguredFolders`** 读取 `folderStore.settings.first().folders`，对每个 `treeUri` 用 `DocumentsContract.buildChildDocumentsUriUsingTree` 递归遍历（含子目录、防环 `visited`、`runCatching` 容错授权失效），扩展名支持 `.lrc` 和 `.lyr`（内容均交 `LrcParser` 解析），文件名去扩展名经 `normalizeName`（小写、只保留中日韩汉字与字母数字，从而忽略空格/括号/下划线/连字符）后与 `normalizeName(base)`（displayName 去扩展名）或 `normalizeName(track.title)` 相等才读取内容，避免把目录下所有文件都读一遍。不复制文件，直接读 SAF URI。
+  - 音乐设置抽屉（`LibraryScreen.MusicSettingsSheet` + 右缘手势热区）：
+    - 热区：在 2 页 Pager 外层包 `Box(Modifier.fillMaxWidth().weight(1f))`，Pager 改 `Modifier.fillMaxSize()`；仅音乐根页（`isAudio && selectedPlaylist == null && !selection.active`）在右侧叠 `Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(28.dp).pointerInput(Unit){ detectHorizontalDragGestures(onDragEnd = { if (dragTotal <= -72f) showMusicSettings = true }) { change, d -> change.consume(); dragTotal += d } }.clickable { showMusicSettings = true })`。
+      - **踩坑记录**：初版热区写 `.fillMaxSize().width(28.dp)`，Compose 的 `fillMaxSize()` 在 `width()` 之前会把宽度约束 min=max 锁为父容器宽（1920dp），导致 `width(28.dp)` 被忽略、整块透明热区覆盖整个音乐根页，点歌单全部弹出设置抽屉！修正为 `fillMaxHeight().width(28.dp)` 后恢复正常（只影响最右 28dp）。
+    - 面板：`ModalBottomSheet(onDismissRequest, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true))`，内容 Column `Modifier.fillMaxWidth().height(screenHeightDp * 0.75f.dp)`。
+      - **踩坑记录**：仅写 `fillMaxHeight(0.75f)` 时因 ModalBottomSheet 内容约束为 wrap-content，高度只到内容高（约半屏）；改成显式 `height` 后又因 `ModalBottomSheet` 默认 `skipPartiallyExpanded=false` 停在半展开锚点（顶部卡在半屏、底部被裁掉）。两者配合（显式 0.75 屏高 + `skipPartiallyExpanded = true`）后完整展开在 3/4~80% 屏高位置，底部「添加歌词文件夹」按钮完整可见。
+    - 选择文件夹：`rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree())` 返回 treeUri 后先 `takePersistableUriPermission(treeUri, FLAG_GRANT_READ_URI_PERMISSION)`，再调 `viewModel.addLyricFolder(treeUri)`。列表项显示 `Music/LyricLib`（从 `getTreeDocumentId` 解码 `:` 后路径、含 `/` 的部分可读形式）与右侧 `×` 移除按钮。
+  - UI 微调：
+    - 行尾对齐：新增 `TrailingIcons { ... }`（固定 `width(88.dp)` 的 Row），`PlaylistDetailTab`（删除 IconButton 48dp + `DragHandle` 40dp）与 `VideoPlaylistDetailTab`（`VideoTrackMenu` 48dp + `DragHandle` 40dp）的 trailing 均包进 `TrailingIcons`，保证每行两个图标槽位一致。
+    - 播放页返回图标左移：`PlayerScreen` 顶栏返回 `IconButton` 加 `Modifier.offset(x = (-16).dp)`（抵消 IconButton 内部 12dp 触达留白与 Column 24dp 边距的一部分），图标距屏幕左缘约 23dp（像素实测左端 x≈42px）。
+  - 实测（#1 测试机，横屏 1920×1080，density 280）：
+    1. 右缘点按与右缘左滑（`input swipe 1910 600 1730 600`）均能拉出「音乐设置」面板（顶边 y≈216，完整显示标题与底部按钮）；面板外点击正常关闭 ✅。
+    2. 点「添加歌词文件夹」→ 系统目录选择器进入 `Music/LyricLib` → 使用此文件夹 → 允许，列表出现 `Music/LyricLib` 并写入 `files/datastore/lyric_folders.preferences_pb` ✅。
+    3. `.lyr` + 去括号匹配：`夜曲(剪辑)`（id=-3，displayName=`夜曲(剪辑).wav`，lyricPath=null）在 LyricLib 放 `夜曲剪辑.lyr`（内容 `夜曲剪辑 LYR 第一行` / `来自歌词文件夹 LYR 测试`），播放后播放页显示这两行歌词并随时间高亮（MediaStore 只查 `.lrc` 名字，此结果必然来自歌词文件夹 `.lyr` 检索）✅。
+    4. `.lrc` 匹配：`带封面的测试歌`（id=-2，displayName=`cover_test.mp3`，lyricPath=null）在 LyricLib 放 `带封面的测试歌.lrc`（内容 `带封面的测试歌 歌词第一行` / `来自歌词文件夹 LyricLib`），播放页显示对应两行歌词 ✅。（注：本机歌曲 `夜曲` 本就命中 MediaStore 的 `Music/测试集/夜曲.lrc`「测试歌词第一行」，属于第 2 步既有行为。）
+    5. 移除文件夹：点 `×` 后列表回到「还没有添加歌词文件夹」，DataStore 不再含 URI；再播放 `夜曲(剪辑)` 显示「无歌词」，确认实时生效 ✅。
+    6. 行尾对齐像素核验：3 行歌单的删除图标中心全部 `x=1800.5`、拖拽手柄中心全部 `x=1877.5`（完全一致）✅；播放页返回箭头左端 x≈42px，明显左移 ✅。
+    7. 测试数据已清理（MyFav 恢复仅含 `-2`，`lyricPath` 保持原状，播放统计恢复，`Music/LyricLib` 目录删除，`lyric_folders` DataStore 删除）。
+  - 修改文件：新增 `data/prefs/LyricFolderSettings.kt`；修改 `lyric/LyricFinder.kt`、`ui/library/LibraryViewModel.kt`、`ui/library/LibraryScreen.kt`、`MainActivity.kt`、`ui/player/PlayerScreen.kt`、`README.md`、`docs/DESIGN.md`。备份于 `C:\Users\ADXYX\.dsh\备份\通用\xplayer-m43-lyric-folders-20261225\`。

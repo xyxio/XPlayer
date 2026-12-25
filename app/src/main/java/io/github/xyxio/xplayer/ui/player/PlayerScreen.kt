@@ -57,6 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.offset
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.xyxio.xplayer.playback.PlayerViewModel
 import io.github.xyxio.xplayer.playback.PlayMode
@@ -109,8 +110,9 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
         modifier = Modifier.fillMaxSize().padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        // 返回按钮收紧左侧：IconButton 自带 12dp 触达边距，偏移 -8dp 使图标更贴近左缘
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+            IconButton(onClick = onBack, modifier = Modifier.offset(x = (-16).dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (timer.running) {
                     // 定时播放进行中：顶栏显示剩余时间徽标

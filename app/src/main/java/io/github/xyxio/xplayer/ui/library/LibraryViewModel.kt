@@ -10,6 +10,8 @@ import io.github.xyxio.xplayer.data.prefs.SongDisplaySettings
 import io.github.xyxio.xplayer.data.prefs.SongDisplayStore
 import io.github.xyxio.xplayer.data.prefs.VideoDisplaySettings
 import io.github.xyxio.xplayer.data.prefs.VideoDisplayStore
+import io.github.xyxio.xplayer.data.prefs.LyricFolderSettings
+import io.github.xyxio.xplayer.data.prefs.LyricFolderStore
 import io.github.xyxio.xplayer.data.repo.ImportResult
 import io.github.xyxio.xplayer.data.repo.MediaRepository
 import io.github.xyxio.xplayer.data.repo.ScanState
@@ -30,6 +32,7 @@ class LibraryViewModel(
     private val repo: MediaRepository,
     private val displayStore: SongDisplayStore,
     private val videoDisplayStore: VideoDisplayStore,
+    private val lyricFolderStore: LyricFolderStore,
 ) : ViewModel() {
 
     // ---------- 歌曲列表显示设置（全局开关，持久化） ----------
@@ -101,6 +104,19 @@ class LibraryViewModel(
     }
 
     fun rescan() = repo.scan(force = true)
+
+    // ---------- 歌词文件夹（音乐设置抽屉里配置，供 LyricFinder 兜底检索 .lrc/.lyr） ----------
+    val lyricFolders: StateFlow<LyricFolderSettings> = lyricFolderStore.settings
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LyricFolderSettings())
+
+    /** 添加歌词文件夹（SAF 目录树授权在 UI 层 takePersistableUriPermission 后调用） */
+    fun addLyricFolder(treeUri: Uri, onAdded: (Boolean) -> Unit = {}) {
+        viewModelScope.launch { onAdded(lyricFolderStore.add(treeUri)) }
+    }
+
+    fun removeLyricFolder(treeUri: String) {
+        viewModelScope.launch { lyricFolderStore.remove(treeUri) }
+    }
 
     // ---------- 导入 ----------
     val importState: StateFlow<ImportResult?> = repo.importState
