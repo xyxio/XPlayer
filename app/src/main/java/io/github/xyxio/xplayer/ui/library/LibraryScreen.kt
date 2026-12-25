@@ -487,15 +487,6 @@ fun LibraryScreen(
                         }
                     }
                 }
-                // 音乐根页底部一行小提示：左边缘右滑打开设置（不干扰列表点击）
-                if (isAudio && selectedPlaylist == null && !selection.active && !drawerIsOpen) {
-                    Text(
-                        "从左侧边缘右滑打开音乐设置",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 88.dp),
-                    )
-                }
             }
         }
     }
@@ -2065,7 +2056,7 @@ private fun AddToVideoPlaylistDialog(
 
 /**
  * 音乐设置抽屉（约 3/4 屏高的 ModalBottomSheet）：
- * 当前只有「歌词文件夹」管理——添加/移除用于歌词检索的文件夹（含子目录，.lrc/.lyr）。
+ * 当前只有「歌词文件夹」管理——添加/移除用于歌词检索的文件夹（含子目录，.lrc）。
  */
 /**
  * 左侧边缘右滑拉出手柄（参考 APlayer 左侧导航抽屉）：
@@ -2251,7 +2242,7 @@ private fun MusicDrawerContent(
                     Column(Modifier.weight(1f)) {
                         Text("歌词文件夹", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "从这些文件夹（含子文件夹）自动检索 .lrc / .lyr，按歌名匹配",
+                            "从这些文件夹（含子文件夹）自动检索 .lrc 歌词，按歌名匹配",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

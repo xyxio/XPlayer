@@ -22,8 +22,8 @@ class LyricFinder(private val context: Context) {
 
     private val folderStore = LyricFolderStore.get(context)
 
-    /** 支持的歌词扩展名（内容均按 LRC 解析） */
-    private val lyricExts = setOf("lrc", "lyr")
+    /** 支持的歌词扩展名 */
+    private val lyricExts = setOf("lrc")
 
     suspend fun findLyrics(track: MediaTrack): List<LyricLine>? = withContext(Dispatchers.IO) {
         // 0) 导入歌曲随附的私有歌词（优先）
