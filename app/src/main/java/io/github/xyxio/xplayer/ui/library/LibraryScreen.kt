@@ -2131,7 +2131,7 @@ private fun androidx.compose.foundation.layout.BoxScope.PlaylistPageSwipeHandle(
 
 /**
  * 音乐设置左侧抽屉内容（宽占屏 3/4、全高，单页直接是歌词文件夹设置）：
- * - 头部色块：音符图标 + 「音乐」标题 + 右侧 × 关闭，下方分隔线；
+ * - 头部标题行（无色块横幅）：音符图标 + 「音乐」标题 + 右侧 × 关闭，下方分隔线；
  * - 正文：歌词文件夹标题行（名称 + 计数 + 「添加」按钮同一行）+ 细分隔线 + 文件夹列表（× 移除），
  *   设置即时生效，无确认按钮、无提示文案；
  * - 退出：点右侧遮罩空白处、在抽屉内空白处从右向左滑（>60px）、头部 ×、系统返回键。
@@ -2160,34 +2160,32 @@ private fun MusicDrawerContent(
                 }
             },
     ) {
-        // 头部色块（避开状态栏时钟区域）：图标 + 标题 + × 关闭
+        // 头部标题行（无色块横幅，与正文风格一致；statusBarsPadding 避开状态栏时钟）：图标 + 标题 + × 关闭
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.primaryContainer)
                 .statusBarsPadding()
-                .padding(start = 24.dp, end = 8.dp, top = 20.dp, bottom = 20.dp),
+                .padding(start = 24.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
                 Icons.Default.MusicNote,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(36.dp),
+                modifier = Modifier.size(28.dp),
             )
             Spacer(Modifier.width(12.dp))
             Text(
                 "音乐",
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
                 modifier = Modifier.weight(1f),
             )
             IconButton(onClick = onClose) {
                 Icon(
                     Icons.Default.Close,
                     contentDescription = "关闭",
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
