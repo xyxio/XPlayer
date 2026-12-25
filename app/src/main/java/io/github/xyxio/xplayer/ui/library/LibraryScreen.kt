@@ -2131,9 +2131,10 @@ private fun androidx.compose.foundation.layout.BoxScope.PlaylistPageSwipeHandle(
 
 /**
  * 音乐设置左侧抽屉内容（宽占屏 3/4、全高，单页直接是歌词文件夹设置）：
- * - 头部色块：音符图标 + 「音乐」标题 + 右侧 × 关闭；
- * - 正文：「歌词文件夹」列表（× 移除）+ 添加按钮 + 底部「完成」；
- * - 支持在抽屉本体上向左滑收回；返回键 / 遮罩点击也关闭。
+ * - 头部色块：音符图标 + 「音乐」标题 + 右侧 × 关闭，下方分隔线；
+ * - 正文：歌词文件夹标题行（名称 + 计数 + 「添加」按钮同一行）+ 细分隔线 + 文件夹列表（× 移除），
+ *   设置即时生效，无确认按钮、无提示文案；
+ * - 退出：点右侧遮罩空白处、在抽屉内空白处从右向左滑（>60px）、头部 ×、系统返回键。
  */
 @Composable
 private fun MusicDrawerContent(
@@ -2191,77 +2192,70 @@ private fun MusicDrawerContent(
             }
         }
 
-        // 正文：歌词文件夹设置
+        HorizontalDivider()
+        // 正文：歌词文件夹设置（设置即时生效，无需确认按钮）
         Column(
             Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
+                .verticalScroll(rememberScrollState()),
         ) {
+            // 标题行：名称 + 计数 + 添加按钮（同一行）
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text("歌词文件夹", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "从这些文件夹（含子文件夹）自动检索 .lrc 歌词，按歌名匹配",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Text(
+                    "歌词文件夹",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
                 Text(
                     "${lyricFolders.folders.size} 个",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )
-            }
-            Spacer(Modifier.height(12.dp))
-            if (lyricFolders.folders.isEmpty()) {
-                Text(
-                    "还没有添加歌词文件夹",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 8.dp),
-                )
-            } else {
-                lyricFolders.folders.forEach { uriStr ->
-                    val name = remember(uriStr) { lyricFolderDisplayName(uriStr) }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                    ) {
-                        Icon(
-                            Icons.Default.Folder,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            name,
-                            style = MaterialTheme.typography.bodyLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(onClick = { onRemoveFolder(uriStr) }) {
-                            Icon(Icons.Default.Close, contentDescription = "移除", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
+                TextButton(onClick = onAddFolder) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("添加")
                 }
             }
-            OutlinedButton(
-                onClick = onAddFolder,
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("添加歌词文件夹")
+            HorizontalDivider(
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp),
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+            )
+            lyricFolders.folders.forEach { uriStr ->
+                val name = remember(uriStr) { lyricFolderDisplayName(uriStr) }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 12.dp),
+                ) {
+                    Icon(
+                        Icons.Default.Folder,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = { onRemoveFolder(uriStr) }) {
+                        Icon(Icons.Default.Close, contentDescription = "移除", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 20.dp, end = 20.dp),
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                )
             }
-        }
-        HorizontalDivider()
-        TextButton(onClick = onClose, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-            Text("完成")
         }
     }
 }
