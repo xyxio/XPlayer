@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1~M43 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮、M31 视频显示设置、M32 视频行更多菜单+移出确认、M33 返回音乐侧逻辑修正、M34 横竖屏切换、M35 对称导航+文件夹添加、M36 自动横竖屏+状态栏避让+空态精简、M37 视频控制栏单行透明重做、M38 视频播放页返回键修复、M39 导入按名称排序+拖拽落位重做、M40 批量多选操作、M41 视频标题取真实文件名、M42 AI 字幕引擎改进、M43 歌词文件夹与音乐设置抽屉+UI 微调 均装机验证）· 最后更新 2026-12-25
+> 状态：M1~M44 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮、M31 视频显示设置、M32 视频行更多菜单+移出确认、M33 返回音乐侧逻辑修正、M34 横竖屏切换、M35 对称导航+文件夹添加、M36 自动横竖屏+状态栏避让+空态精简、M37 视频控制栏单行透明重做、M38 视频播放页返回键修复、M39 导入按名称排序+拖拽落位重做、M40 批量多选操作、M41 视频标题取真实文件名、M42 AI 字幕引擎改进、M43 歌词文件夹与音乐设置抽屉+UI 微调、M44 左侧滑出抽屉重做 均装机验证）· 最后更新 2026-12-25
 
 ## 1. 目标与边界
 
@@ -251,3 +251,21 @@ MediaTrack.coverPath  String?  // 内嵌封面缓存绝对路径（filesDir/cove
     6. 行尾对齐像素核验：3 行歌单的删除图标中心全部 `x=1800.5`、拖拽手柄中心全部 `x=1877.5`（完全一致）✅；播放页返回箭头左端 x≈42px，明显左移 ✅。
     7. 测试数据已清理（MyFav 恢复仅含 `-2`，`lyricPath` 保持原状，播放统计恢复，`Music/LyricLib` 目录删除，`lyric_folders` DataStore 删除）。
   - 修改文件：新增 `data/prefs/LyricFolderSettings.kt`；修改 `lyric/LyricFinder.kt`、`ui/library/LibraryViewModel.kt`、`ui/library/LibraryScreen.kt`、`MainActivity.kt`、`ui/player/PlayerScreen.kt`、`README.md`、`docs/DESIGN.md`。备份于 `C:\Users\ADXYX\.dsh\备份\通用\xplayer-m43-lyric-folders-20261225\`。
+- **M44 音乐设置改为左侧滑出抽屉（修正 M43 拖不出与形态理解偏差）**：
+  - 问题 1（M43 用户真机反馈「为什么我拖动时拖不出来设置页面？」）：M43 只在右边缘 28dp（约 49px）放透明热区，正常人左滑起点在屏幕中间或离右缘 30~150dp 处，落不进窄条，手势被 `HorizontalPager` 拿去切到视频页；真人手指贴最右物理边缘滑又被系统「右边缘返回手势」抢占。M43 自测用 `input swipe 1910 ...` 起点正好在窄条内所以侥幸通过。实测从 x=1500 与 x=1850 左滑均切到了视频页。
+  - 问题 2（需求理解澄清）：用户补充 APlayer 左侧抽屉截图并说明「应该是在音乐页面的最左，也就是在歌单页时让我可以拉出设置」「大概3/4覆盖」指的是**抽屉宽占屏幕约 3/4、全高**的左侧边栏（不是底部弹出的 3/4 高度卡片）。
+  - 实现（全部在 `LibraryScreen.kt`，替换 M43 右缘热区与 `ModalBottomSheet`）：
+    - 外层容器：`BoxWithConstraints(Modifier.fillMaxSize())` 包住 `Scaffold`，`totalWidthPx = constraints.maxWidth`、`drawerWidthPx = totalWidthPx * 0.75f`；`var drawerOffset by remember(drawerWidthPx) { mutableFloatStateOf(-drawerWidthPx) }` 驱动抽屉水平位移；`drawerPage`（0=菜单页，1=设置子页）。
+    - 左缘手势手柄 `LeftEdgeDrawerHandle`（`BoxScope` 扩展，`align(Alignment.CenterStart)`）：宽 `56.dp`、高 `200.dp`（Android 系统单侧边缘 `systemGestureExclusion` 上限 200dp 总高），`Modifier.size(...)` 放在最前（避免 `fillMaxSize()` 覆盖 `size`）再 `.systemGestureExclusion().pointerInput(drawerWidthPx)`。仅在**音乐歌单列表页**（`isAudio && selectedPlaylist == null && !selection.active`）显示。
+      - 手势循环：`awaitPointerEventScope` 内用公开的 `awaitPointerEvent()` 等首个 `pressed` 指针（不用 `androidx.compose.foundation.gestures.awaitFirstDown`：Kotlin 元数据标记 internal，Kotlin 编译器不可见）；累计 `dx` 超过 `viewConfiguration.touchSlop` 后，**只有向右（`totalDx > 0`）**才 `change.consume()` 并跟手更新 `drawerOffset = (cur + dx).coerceIn(-drawerWidthPx, 0f)`；向左滑直接结束循环不消费（不影响 Pager 左滑切视频）。松手时用 `VelocityTracker` 算速度：`vx > 600px/s` 或位移过半且 `vx > -600px/s` → 展开到 `0f`，否则收回 `-drawerWidthPx`；动画用非受限 `androidx.compose.animation.core.animate(start, target, 0f, tween(220)) { v, _ -> drawerOffset = v }` 在 `drawerScope.launch` 执行（不用 `Animatable.snapTo`：在 `@RestrictsSuspension` 的 `awaitPointerEventScope` 内不允许调用外部挂起函数）。
+    - **关键坑（自测抓出）**：手柄初版显示条件写了 `!drawerIsOpen`，而 `drawerIsOpen = drawerOffset > -drawerWidthPx + 2f`——手指刚拉出 15px 手柄就从组合中消失，`pointerInput` 协程被取消，抽屉永远卡在 15px。修正：手柄只要处于音乐歌单列表页就常驻组合（抽屉打开后上层的抽屉 Surface 与遮罩自然盖住手柄接管触摸），回调通过 `rememberUpdatedState` 持有避免重组干扰。
+    - 抽屉视觉与交互（`MusicDrawerContent`）：宽 75% 屏宽、`fillMaxHeight()`、`Surface` + `shadow(16.dp)`；头部 `primaryContainer` 色块（`statusBarsPadding()`，音符图标 + 「音乐」+ 圆角小卡显示「正在播放：歌名」或「歌词与曲库设置」，呼应 APlayer 参考图），下方菜单项「设置」（⚙ 图标 + 副标题「歌词文件夹检索」+ `›`）→ 点击进入设置子页（`← 设置` 顶栏 + 「歌词文件夹」计数 + 文件夹列表带 `×` + 「添加歌词文件夹」按钮 + 底部「完成」按钮）。右侧剩余区域画 `Color.Black.copy(alpha = 0.5f * fraction)` 遮罩（`offset { IntOffset(drawerRightPx, 0) }` 让遮罩只在抽屉右边区域绘制），点击遮罩关闭；抽屉上向左滑超过 60px 也关闭。
+    - `BackHandler(enabled = drawerIsOpen)`（声明在其它 BackHandler 之后）：在设置子页先退回抽屉菜单页，在菜单页再关闭抽屉。
+    - 歌单列表页底部居中显示一行浅提示「从左侧边缘右滑打开音乐设置」（半透明 `onSurfaceVariant`）。
+  - 实测（#1 测试机，横屏 1920×1080，density 280）：
+    1. 左边缘 `input swipe 30 600 960 600` 与靠内起点 `input swipe 70 650 900 650` 均能跟手拉出并展开到 0；抽屉右边界实测在 x≈1440（正好 75% 屏宽），右侧 480px 显示压暗的原页面 ✅。
+    2. 点「设置」进入子页显示歌词文件夹列表/0 个/添加按钮；点「添加歌词文件夹」拉起 `com.android.documentsui.picker.PickActivity`，取消授权返回后抽屉仍在设置子页 ✅。
+    3. 系统返回键两级：子页 → 菜单页 → 关闭抽屉 ✅；抽屉上左滑收回 ✅；点遮罩关闭 ✅。
+    4. 左边缘往左滑不触发抽屉；屏幕中间左滑仍正常切到「视频」页（Pager 保留）✅；进入 MyFav 歌单详情后左缘右滑不弹抽屉 ✅。
+    5. 测试未添加任何新文件夹/文件（选择器均取消），DataStore 仅有原有 `song_display` 与 `video_display`，`playlist_song` 与测试前一致（`1|-2`、`3|129`、`4|125`），已恢复自动旋转横屏 ✅。
+  - 备份：`C:\Users\ADXYX\.dsh\备份\通用\xplayer-m44-left-drawer-20261225\`。

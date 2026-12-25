@@ -6,6 +6,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -28,6 +31,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.Image as FImage
 import androidx.compose.foundation.background
@@ -45,6 +49,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Tune
@@ -54,7 +59,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -62,7 +66,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -83,12 +86,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -111,6 +116,8 @@ import io.github.xyxio.xplayer.ui.formatLabel
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * 列表多选状态（歌单详情 / 视频播放单详情共用一套）：
@@ -213,8 +220,7 @@ fun LibraryScreen(
     var deleteSongTarget by remember { mutableStateOf<MediaTrack?>(null) }
     var showDisplaySettings by remember { mutableStateOf(false) }
     var showVideoDisplaySettings by remember { mutableStateOf(false) }
-    // 音乐设置抽屉（音乐页右边缘左滑拉出，约 3/4 高）：歌词文件夹管理
-    var showMusicSettings by remember { mutableStateOf(false) }
+    // 音乐设置左侧抽屉（在歌单列表页从左边缘右滑拉出，宽 3/4 屏宽）：歌词文件夹管理
     val lyricFolders by viewModel.lyricFolders.collectAsState()
     // 歌词文件夹选择器（OpenDocumentTree；授权在回调里持久化）
     val lyricFolderPicker = rememberLauncherForActivityResult(
@@ -292,6 +298,28 @@ fun LibraryScreen(
     // 多选模式：系统返回键先退出多选（后声明的 BackHandler 优先）
     androidx.activity.compose.BackHandler(enabled = selection.active) { selection.exit() }
 
+
+    // 外层 BoxWithConstraints：承载左侧滑出抽屉（宽 3/4 屏宽、全高），叠在歌单页之上
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val totalWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+    val drawerWidthPx = totalWidthPx * 0.75f
+    val density = LocalDensity.current
+    val drawerScope = rememberCoroutineScope()
+    var drawerOffset by remember(drawerWidthPx) { mutableFloatStateOf(-drawerWidthPx) }
+    var drawerPage by remember { mutableIntStateOf(0) }
+    val drawerIsOpen = drawerOffset > -drawerWidthPx + 2f
+    val animateDrawerTo: (Float) -> Unit = { target ->
+        val start = drawerOffset
+        drawerScope.launch {
+            androidx.compose.animation.core.animate(start, target, 0f, androidx.compose.animation.core.tween(220)) { v, _ ->
+                drawerOffset = v
+            }
+        }
+    }
+    androidx.activity.compose.BackHandler(enabled = drawerIsOpen) {
+        if (drawerPage != 0) drawerPage = 0
+        else animateDrawerTo(-drawerWidthPx)
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -380,7 +408,7 @@ fun LibraryScreen(
                 val k = if (pagerState.currentPage == 1) MediaKind.VIDEO else MediaKind.AUDIO
                 if (kind != k) viewModel.setKind(k)
             }
-            // 音乐页右边缘「左滑拉出设置」手势条：28dp 宽透明热区，横向左拖 ≥72dp 或点击打开音乐设置抽屉（约 3/4 高的 ModalBottomSheet）
+            // 内容区（音乐/视频 Pager + 底部手势提示）
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 androidx.compose.foundation.pager.HorizontalPager(
                     state = pagerState,
@@ -459,41 +487,64 @@ fun LibraryScreen(
                         }
                     }
                 }
-                // 右边缘手势热区：只在音乐根页显示（歌单详情内有返回手势，避免冲突）
-                if (isAudio && selectedPlaylist == null && !selection.active) {
-                    var dragTotal by remember { mutableStateOf(0f) }
-                    Box(
-                        Modifier
-                            .align(Alignment.CenterEnd)
-                            .fillMaxHeight()
-                            .width(28.dp)
-                            .pointerInput(Unit) {
-                                detectHorizontalDragGestures(
-                                    onDragStart = { dragTotal = 0f },
-                                    onDragEnd = { if (dragTotal <= -72f) showMusicSettings = true; dragTotal = 0f },
-                                    onDragCancel = { dragTotal = 0f },
-                                ) { change, dragAmount ->
-                                    change.consume()
-                                    dragTotal += dragAmount
-                                }
-                            }
-                            .clickable { showMusicSettings = true },
+                // 音乐根页底部一行小提示：左边缘右滑打开设置（不干扰列表点击）
+                if (isAudio && selectedPlaylist == null && !selection.active && !drawerIsOpen) {
+                    Text(
+                        "从左侧边缘右滑打开音乐设置",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 88.dp),
                     )
                 }
             }
         }
     }
 
-    // ---------- 弹窗 ----------
-    // 音乐设置抽屉（右缘左滑/点击热区拉出，约 3/4 屏高）：歌词文件夹管理
-    if (showMusicSettings) {
-        MusicSettingsSheet(
-            lyricFolders = lyricFolders,
-            onAddFolder = { lyricFolderPicker.launch(null) },
-            onRemoveFolder = { viewModel.removeLyricFolder(it) },
-            onDismiss = { showMusicSettings = false },
+    // ---- 左边缘右滑热区：只在音乐歌单列表页可用 ----
+    if (isAudio && selectedPlaylist == null && !selection.active) {
+        LeftEdgeDrawerHandle(
+            drawerWidthPx = drawerWidthPx,
+            currentOffset = { drawerOffset },
+            onOffsetChange = { drawerOffset = it },
+            onSettle = animateDrawerTo,
         )
     }
+
+    // ---- 左侧抽屉面板与压暗遮罩（宽 = 屏幕宽 75%，高 = 全高） ----
+    if (drawerIsOpen) {
+        val drawerRightPx = (drawerWidthPx + drawerOffset).coerceIn(0f, totalWidthPx)
+        val fraction = (drawerRightPx / drawerWidthPx).coerceIn(0f, 1f)
+        // 右侧剩余区域遮罩（点击关闭）
+        Box(
+            Modifier
+                .fillMaxSize()
+                .offset { androidx.compose.ui.unit.IntOffset(drawerRightPx.roundToInt(), 0) }
+                .background(Color.Black.copy(alpha = 0.5f * fraction))
+                .clickable { animateDrawerTo(-drawerWidthPx) },
+        )
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxHeight()
+                .width(with(density) { drawerWidthPx.toDp() })
+                .offset { androidx.compose.ui.unit.IntOffset(drawerOffset.roundToInt(), 0) }
+                .shadow(16.dp),
+        ) {
+            MusicDrawerContent(
+                drawerPage = drawerPage,
+                onPageChange = { drawerPage = it },
+                nowPlayingTitle = nowPlaying.title.takeIf { nowPlaying.hasMedia },
+                lyricFolders = lyricFolders,
+                onAddFolder = { lyricFolderPicker.launch(null) },
+                onRemoveFolder = { viewModel.removeLyricFolder(it) },
+                onClose = { animateDrawerTo(-drawerWidthPx) },
+            )
+        }
+    }
+    } // end BoxWithConstraints
+
+    // ---------- 弹窗 ----------
 
     if (showDisplaySettings) {
         SongDisplaySettingsDialog(
@@ -2016,52 +2067,210 @@ private fun AddToVideoPlaylistDialog(
  * 音乐设置抽屉（约 3/4 屏高的 ModalBottomSheet）：
  * 当前只有「歌词文件夹」管理——添加/移除用于歌词检索的文件夹（含子目录，.lrc/.lyr）。
  */
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * 左侧边缘右滑拉出手柄（参考 APlayer 左侧导航抽屉）：
+ * - 宽 56dp、高 200dp（Android 系统规定单侧边缘的手势排除区总高上限 200dp，超出会被忽略）；
+ * - `systemGestureExclusion()` 把这条窄条从系统「左边缘返回手势」中排除，保证左缘右滑真正交给抽屉；
+ * - 只响应「向右」滑动手势（跟随手指拉出抽屉）；若是「向左」滑则不消费事件，保留其它横向手势。
+ */
 @Composable
-private fun MusicSettingsSheet(
+private fun androidx.compose.foundation.layout.BoxScope.LeftEdgeDrawerHandle(
+    drawerWidthPx: Float,
+    currentOffset: () -> Float,
+    onOffsetChange: (Float) -> Unit,
+    onSettle: (Float) -> Unit,
+) {
+    val currentOnOffset by androidx.compose.runtime.rememberUpdatedState(onOffsetChange)
+    val currentOffsetProvider by androidx.compose.runtime.rememberUpdatedState(currentOffset)
+    val currentOnSettle by androidx.compose.runtime.rememberUpdatedState(onSettle)
+    Box(
+        modifier = Modifier
+            .align(Alignment.CenterStart)
+            .size(width = 56.dp, height = 200.dp)
+            .systemGestureExclusion()
+            .pointerInput(drawerWidthPx) {
+                awaitPointerEventScope {
+                    val slop = viewConfiguration.touchSlop
+                    while (true) {
+                        // 等待第一根按下的手指（用公开的 awaitPointerEvent，避免 internal 的 awaitFirstDown）
+                        var found: androidx.compose.ui.input.pointer.PointerInputChange? = null
+                        while (found == null) {
+                            val ev = awaitPointerEvent()
+                            found = ev.changes.firstOrNull { it.pressed }
+                        }
+                        val down = found
+                        val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                        tracker.addPosition(down.uptimeMillis, down.position)
+                        var totalDx = 0f
+                        var dragging = false
+                        var finished = false
+                        while (!finished) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            tracker.addPosition(change.uptimeMillis, change.position)
+                            val dx = change.position.x - change.previousPosition.x
+                            if (!dragging) {
+                                totalDx += dx
+                                if (abs(totalDx) > slop) {
+                                    if (totalDx > 0f) {
+                                        dragging = true
+                                        change.consume()
+                                        currentOnOffset((currentOffsetProvider() + totalDx).coerceIn(-drawerWidthPx, 0f))
+                                    } else {
+                                        finished = true
+                                    }
+                                }
+                            } else {
+                                change.consume()
+                                currentOnOffset((currentOffsetProvider() + dx).coerceIn(-drawerWidthPx, 0f))
+                            }
+                            if (change.changedToUp() || !change.pressed) {
+                                if (dragging) {
+                                    val vx = tracker.calculateVelocity().x
+                                    val open = vx > 600f || (vx > -600f && currentOffsetProvider() > -drawerWidthPx * 0.5f)
+                                    currentOnSettle(if (open) 0f else -drawerWidthPx)
+                                }
+                                finished = true
+                            }
+                        }
+                    }
+                }
+            },
+    )
+}
+
+/**
+ * 音乐设置左侧抽屉内容（宽占屏 3/4、全高）：
+ * - 菜单页：头部色块（图标 + 「音乐」+ 正在播放/说明）+ 菜单项「设置」（歌词文件夹设置）；
+ * - 设置页（点「设置」进入，或返回键退回菜单页）：「歌词文件夹」设置项（列表 + 添加 + × 移除）；
+ * - 支持在抽屉本体上向左滑收回。
+ */
+@Composable
+private fun MusicDrawerContent(
+    drawerPage: Int,
+    onPageChange: (Int) -> Unit,
+    nowPlayingTitle: String?,
     lyricFolders: LyricFolderSettings,
     onAddFolder: () -> Unit,
     onRemoveFolder: (String) -> Unit,
-    onDismiss: () -> Unit,
+    onClose: () -> Unit,
 ) {
-    val targetHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.75f).dp
-    val sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .height(targetHeight)
-                .padding(horizontal = 16.dp),
-        ) {
-            Text(
-                "音乐设置",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.height(12.dp))
-            Text(
-                "歌词文件夹",
-                style = MaterialTheme.typography.titleSmall,
-            )
-            Text(
-                "从这些文件夹（含子文件夹）自动检索 .lrc / .lyr 歌词，按歌名匹配；不复制文件。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(8.dp))
-            if (lyricFolders.folders.isEmpty()) {
-                Text(
-                    "还没有添加歌词文件夹",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 8.dp),
-                )
-            } else {
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState()),
+    var closeDragDx by remember { mutableFloatStateOf(0f) }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { closeDragDx = 0f },
+                    onDragEnd = { if (closeDragDx < -60f) onClose(); closeDragDx = 0f },
+                    onDragCancel = { closeDragDx = 0f },
+                ) { change, dragAmount ->
+                    if (dragAmount < 0) {
+                        change.consume()
+                        closeDragDx += dragAmount
+                    }
+                }
+            },
+    ) {
+        if (drawerPage == 0) {
+            // 头部色块（对齐参考图顶部蓝色卡片区；避开状态栏时钟区域）
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .statusBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 28.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Default.MusicNote,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(36.dp),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        "音乐",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+                Spacer(Modifier.height(20.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
+                    Text(
+                        if (nowPlayingTitle != null) "正在播放：$nowPlayingTitle" else "歌词与曲库设置",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            DrawerMenuRow(
+                title = "设置",
+                subtitle = "歌词文件夹检索",
+                onClick = { onPageChange(1) },
+            )
+        } else {
+            // 设置子页：顶部返回 + 歌词文件夹管理
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(start = 4.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { onPageChange(0) }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                }
+                Text(
+                    "设置",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            HorizontalDivider()
+            Column(
+                Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("歌词文件夹", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "从这些文件夹（含子文件夹）自动检索 .lrc / .lyr，按歌名匹配",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        "${lyricFolders.folders.size} 个",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                if (lyricFolders.folders.isEmpty()) {
+                    Text(
+                        "还没有添加歌词文件夹",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
+                } else {
                     lyricFolders.folders.forEach { uriStr ->
                         val name = remember(uriStr) { lyricFolderDisplayName(uriStr) }
                         Row(
@@ -2087,17 +2296,46 @@ private fun MusicSettingsSheet(
                         }
                     }
                 }
+                OutlinedButton(
+                    onClick = onAddFolder,
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("添加歌词文件夹")
+                }
             }
-            OutlinedButton(
-                onClick = onAddFolder,
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("添加歌词文件夹")
+            HorizontalDivider()
+            TextButton(onClick = onClose, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                Text("完成")
             }
-            Spacer(Modifier.height(16.dp))
         }
+    }
+}
+
+@Composable
+private fun DrawerMenuRow(title: String, subtitle: String?, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 24.dp, vertical = 18.dp),
+    ) {
+        Icon(
+            Icons.Default.Settings,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(28.dp),
+        )
+        Spacer(Modifier.width(20.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            if (subtitle != null) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
