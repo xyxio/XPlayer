@@ -506,7 +506,7 @@ fun LibraryScreen(
         val drawerRightPx = (drawerWidthPx + drawerOffset).coerceIn(0f, totalWidthPx)
         val fraction = (drawerRightPx / drawerWidthPx).coerceIn(0f, 1f)
         // 右侧剩余区域遮罩（点击关闭；向左滑也关闭——两种操作都有反馈）
-        var scrimDragDx by remember { mutableFloatStateOf(0f) }
+        var scrimDraggedLeft by remember { mutableStateOf(false) }
         Box(
             Modifier
                 .fillMaxSize()
@@ -514,21 +514,22 @@ fun LibraryScreen(
                 .background(Color.Black.copy(alpha = 0.5f * fraction))
                 .pointerInput(Unit) {
                     detectHorizontalDragGestures(
-                        onDragStart = { scrimDragDx = 0f },
+                        onDragStart = { scrimDraggedLeft = false },
                         onDragEnd = {
-                            // 左滑超过 40px 视为关闭；不足则回弹回打开状态，避免停在半开位置
-                            if (scrimDragDx < -40f) animateDrawerTo(-drawerWidthPx) else animateDrawerTo(0f)
-                            scrimDragDx = 0f
+                            // 只要识别为向左拖动就关闭（等同点击遮罩；不设最小距离门槛，
+                            // 否则轻扫一下会被 touchSlop 吃掉位移后误判回弹，表现为「没反应」）；
+                            // 向右拖则回弹保持打开，避免停在半开位置
+                            if (scrimDraggedLeft) animateDrawerTo(-drawerWidthPx) else animateDrawerTo(0f)
+                            scrimDraggedLeft = false
                         },
                         onDragCancel = {
-                            scrimDragDx = 0f
+                            scrimDraggedLeft = false
                             animateDrawerTo(0f)
                         },
                     ) { change, dragAmount ->
-                        // 向右滑（拉回）或向左滑都跟随手指移动抽屉：向左收、向右则停住不动
                         change.consume()
                         if (dragAmount < 0f) {
-                            scrimDragDx += dragAmount
+                            scrimDraggedLeft = true
                             val next = (drawerOffset + dragAmount * 0.9f).coerceIn(-drawerWidthPx, 0f)
                             drawerOffset = next
                         }
