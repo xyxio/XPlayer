@@ -308,14 +308,38 @@ fun LibraryScreen(
     var drawerOffset by remember(drawerWidthPx) { mutableFloatStateOf(-drawerWidthPx) }
     val drawerIsOpen = drawerOffset > -drawerWidthPx + 2f
     val pagerState = androidx.compose.foundation.pager.rememberPagerState { 2 }
+    // 收尾动画任务：新动画/新拖动开始时取消旧动画，避免与手指拖动打架
+    var drawerAnimJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val cancelDrawerAnimation: () -> Unit = {
+        drawerAnimJob?.cancel()
+        drawerAnimJob = null
+    }
     val animateDrawerTo: (Float) -> Unit = { target ->
-        val start = drawerOffset
-        drawerScope.launch {
+        drawerAnimJob?.cancel()
+        drawerAnimJob = drawerScope.launch {
+            val start = drawerOffset
             androidx.compose.animation.core.animate(start, target, 0f, androidx.compose.animation.core.tween(220)) { v, _ ->
                 drawerOffset = v
             }
         }
     }
+    /** 抽屉本体拖动松手：按末速度/当前位置收尾（向右快甩或仍偏开 → 展开；向左快甩或已过中点 → 收起） */
+    val settleDrawerByPosition: (Float) -> Unit = { vx ->
+        val open = when {
+            vx > 400f -> true
+            vx < -400f -> false
+            else -> drawerOffset > -drawerWidthPx * 0.5f
+        }
+        animateDrawerTo(if (open) 0f else -drawerWidthPx)
+    }
+    /** 右侧空白遮罩拖动松手：等同点击——净向左拖了（相对起手位置）或向左快甩 → 关闭；反向拉回起点/向右 → 保持展开 */
+    val settleDrawerFromScrim: (Float, Float) -> Unit = { startOffset, vx ->
+        val pulledLeft = drawerOffset < startOffset - 4f
+        animateDrawerTo(if (pulledLeft || vx < -400f) -drawerWidthPx else 0f)
+    }
+    val currentSettleDrawerBody by androidx.compose.runtime.rememberUpdatedState(settleDrawerByPosition)
+    val currentSettleDrawerScrim by androidx.compose.runtime.rememberUpdatedState(settleDrawerFromScrim)
+    val currentCancelDrawerAnimation by androidx.compose.runtime.rememberUpdatedState(cancelDrawerAnimation)
     androidx.activity.compose.BackHandler(enabled = drawerIsOpen) {
         animateDrawerTo(-drawerWidthPx)
     }
@@ -495,7 +519,10 @@ fun LibraryScreen(
         PlaylistPageSwipeHandle(
             drawerWidthPx = drawerWidthPx,
             currentOffset = { drawerOffset },
-            onOffsetChange = { drawerOffset = it },
+            onOffsetChange = {
+                currentCancelDrawerAnimation()
+                drawerOffset = it
+            },
             onSettle = animateDrawerTo,
             onSwipeLeft = { drawerScope.launch { pagerState.animateScrollToPage(1) } },
         )
@@ -505,8 +532,10 @@ fun LibraryScreen(
     if (drawerIsOpen) {
         val drawerRightPx = (drawerWidthPx + drawerOffset).coerceIn(0f, totalWidthPx)
         val fraction = (drawerRightPx / drawerWidthPx).coerceIn(0f, 1f)
-        // 右侧剩余区域遮罩（点击关闭；向左滑也关闭——两种操作都有反馈）
-        var scrimDraggedLeft by remember { mutableStateOf(false) }
+        // 右侧剩余区域遮罩（点击关闭；向左滑跟手关闭，途中可反向拉回；无点击水波纹）
+        val scrimInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        val scrimTracker = remember { androidx.compose.ui.input.pointer.util.VelocityTracker() }
+        var scrimStartOffset by remember { mutableFloatStateOf(0f) }
         Box(
             Modifier
                 .fillMaxSize()
@@ -514,29 +543,30 @@ fun LibraryScreen(
                 .background(Color.Black.copy(alpha = 0.5f * fraction))
                 .pointerInput(Unit) {
                     detectHorizontalDragGestures(
-                        onDragStart = { scrimDraggedLeft = false },
+                        onDragStart = { offset ->
+                            currentCancelDrawerAnimation()
+                            scrimStartOffset = drawerOffset
+                            scrimTracker.resetTracking()
+                            scrimTracker.addPosition(android.os.SystemClock.uptimeMillis(), offset)
+                        },
                         onDragEnd = {
-                            // 只要识别为向左拖动就关闭（等同点击遮罩；不设最小距离门槛，
-                            // 否则轻扫一下会被 touchSlop 吃掉位移后误判回弹，表现为「没反应」）；
-                            // 向右拖则回弹保持打开，避免停在半开位置
-                            if (scrimDraggedLeft) animateDrawerTo(-drawerWidthPx) else animateDrawerTo(0f)
-                            scrimDraggedLeft = false
+                            val vx = runCatching { scrimTracker.calculateVelocity().x }.getOrDefault(0f)
+                            currentSettleDrawerScrim(scrimStartOffset, vx)
                         },
-                        onDragCancel = {
-                            scrimDraggedLeft = false
-                            animateDrawerTo(0f)
-                        },
+                        onDragCancel = { currentSettleDrawerScrim(scrimStartOffset, 0f) },
                     ) { change, dragAmount ->
                         change.consume()
-                        if (dragAmount < 0f) {
-                            scrimDraggedLeft = true
-                            val next = (drawerOffset + dragAmount * 0.9f).coerceIn(-drawerWidthPx, 0f)
-                            drawerOffset = next
-                        }
+                        scrimTracker.addPosition(change.uptimeMillis, change.position)
+                        // 双向跟手：左推-抽屉收起、途中往右拉-抽屉又展开回来（对称）
+                        drawerOffset = (drawerOffset + dragAmount).coerceIn(-drawerWidthPx, 0f)
                     }
                 }
-                .clickable { animateDrawerTo(-drawerWidthPx) },
+                .clickable(
+                    interactionSource = scrimInteraction,
+                    indication = null,
+                ) { animateDrawerTo(-drawerWidthPx) },
         )
+        val drawerDragTracker = remember { androidx.compose.ui.input.pointer.util.VelocityTracker() }
         Surface(
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp,
@@ -544,7 +574,26 @@ fun LibraryScreen(
                 .fillMaxHeight()
                 .width(with(density) { drawerWidthPx.toDp() })
                 .offset { androidx.compose.ui.unit.IntOffset(drawerOffset.roundToInt(), 0) }
-                .shadow(16.dp),
+                .shadow(16.dp)
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            currentCancelDrawerAnimation()
+                            drawerDragTracker.resetTracking()
+                            drawerDragTracker.addPosition(android.os.SystemClock.uptimeMillis(), offset)
+                        },
+                        onDragEnd = {
+                            val vx = runCatching { drawerDragTracker.calculateVelocity().x }.getOrDefault(0f)
+                            currentSettleDrawerBody(vx)
+                        },
+                        onDragCancel = { currentSettleDrawerBody(0f) },
+                    ) { change, dragAmount ->
+                        change.consume()
+                        drawerDragTracker.addPosition(change.uptimeMillis, change.position)
+                        // 双向跟手：向左推着收起，途中反向往右拉能拉回来（与外拉抽屉对称）
+                        drawerOffset = (drawerOffset + dragAmount).coerceIn(-drawerWidthPx, 0f)
+                    }
+                },
         ) {
             MusicDrawerContent(
                 lyricFolders = lyricFolders,
@@ -2178,7 +2227,7 @@ private fun androidx.compose.foundation.layout.BoxScope.PlaylistPageSwipeHandle(
  * - 头部标题行（无色块横幅）：音符图标 + 「音乐」标题 + 右侧 × 关闭，下方分隔线；
  * - 正文：歌词文件夹标题行（名称 + 「添加」按钮同一行，不显示数量）+ 细分隔线 + 文件夹列表（× 弹出确认后移除），
  *   设置即时生效，无确认按钮（移除需二次确认）、无提示文案；
- * - 退出：点右侧遮罩空白处、在抽屉内空白处从右向左滑（>60px）、头部 ×、系统返回键。
+ * - 退出：点右侧遮罩空白处、在遮罩或抽屉空白处向左滑（跟手且可中途反向拉回，松手按位置/速度决定展开或收起）、头部 ×、系统返回键。
  */
 @Composable
 private fun MusicDrawerContent(
@@ -2187,22 +2236,9 @@ private fun MusicDrawerContent(
     onRemoveFolder: (String) -> Unit,
     onClose: () -> Unit,
 ) {
-    var closeDragDx by remember { mutableFloatStateOf(0f) }
+    // 水平拖拽（双向跟手：推入/拉回）统一由父级 Surface 的 pointerInput 处理，避免只认左滑
     Column(
-        Modifier
-            .fillMaxSize()
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures(
-                    onDragStart = { closeDragDx = 0f },
-                    onDragEnd = { if (closeDragDx < -60f) onClose(); closeDragDx = 0f },
-                    onDragCancel = { closeDragDx = 0f },
-                ) { change, dragAmount ->
-                    if (dragAmount < 0) {
-                        change.consume()
-                        closeDragDx += dragAmount
-                    }
-                }
-            },
+        Modifier.fillMaxSize(),
     ) {
         // 头部标题行（无色块横幅，与正文风格一致；statusBarsPadding 避开状态栏时钟）：图标 + 标题 + × 关闭
         Row(
