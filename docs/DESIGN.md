@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1~M49 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮、M31 视频显示设置、M32 视频行更多菜单+移出确认、M33 返回音乐侧逻辑修正、M34 横竖屏切换、M35 对称导航+文件夹添加、M36 自动横竖屏+状态栏避让+空态精简、M37 视频控制栏单行透明重做、M38 视频播放页返回键修复、M39 导入按名称排序+拖拽落位重做、M40 批量多选操作、M41 视频标题取真实文件名、M42 AI 字幕引擎改进、M43 歌词文件夹与音乐设置抽屉+UI 微调、M44 左侧滑出抽屉重做、M45 精简（只认 .lrc、去提示文字）、M46 抽屉单页化、M47 拉出触发范围放宽到全页右滑、M48 抽屉设置页极简化、M49 去头部色块横幅 均装机验证）· 最后更新 2026-12-26
+> 状态：M1~M50 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮、M31 视频显示设置、M32 视频行更多菜单+移出确认、M33 返回音乐侧逻辑修正、M34 横竖屏切换、M35 对称导航+文件夹添加、M36 自动横竖屏+状态栏避让+空态精简、M37 视频控制栏单行透明重做、M38 视频播放页返回键修复、M39 导入按名称排序+拖拽落位重做、M40 批量多选操作、M41 视频标题取真实文件名、M42 AI 字幕引擎改进、M43 歌词文件夹与音乐设置抽屉+UI 微调、M44 左侧滑出抽屉重做、M45 精简（只认 .lrc、去提示文字）、M46 抽屉单页化、M47 拉出触发范围放宽到全页右滑、M48 抽屉设置页极简化、M49 去头部色块横幅、M50 去数量+移除确认弹窗 均装机验证）· 最后更新 2026-12-26
 
 ## 1. 目标与边界
 
@@ -299,3 +299,9 @@ MediaTrack.coverPath  String?  // 内嵌封面缓存绝对路径（filesDir/cove
   - 实现（`MusicDrawerContent` 头部 Row）：删除 `.background(primaryContainer)`；「音乐」字号 headlineSmall→titleLarge、颜色 onPrimaryContainer→默认 onSurface；音符图标 36dp→28dp（tint 保持 primary）；× tint 改 onSurfaceVariant；内边距 start 24/end 8/top-bottom 20 → start 24/end 12/top-bottom 8；保留 `statusBarsPadding()`（避开状态栏时钟）与头部分隔线（HorizontalDivider）。
   - 实测（#1 测试机，横屏）：头部与正文风格一致、无色块；标题行下分隔线仍分隔头部与「歌词文件夹」设置区；遮罩点击关闭正常 ✅。
   - 备份：`C:\Users\ADXYX\.dsh\备份\通用\xplayer-m49-no-banner-20261226\`。
+- **M50 歌词文件夹设置：去数量 + 移除前确认弹窗**：
+  - 用户反馈：① 标题行不用写数量（截图中的「1 个」）；② 删除某个歌词文件夹要发弹窗确认。
+  - 实现（`LibraryScreen.kt`）：`MusicDrawerContent` 标题行删除 `Text("${lyricFolders.folders.size} 个")`，仅保留「歌词文件夹」+「＋ 添加」；新增状态 `var lyricFolderRemoveTarget by remember { mutableStateOf<String?>(null) }`，抽屉回调 `onRemoveFolder = { lyricFolderRemoveTarget = it }` 不再直接删除；在弹窗区新增 `lyricFolderRemoveTarget?.let { AlertDialog(...) }`：标题「移除歌词文件夹」，正文「确定将「Music/测试集」从歌词文件夹中移除吗？只会取消该文件夹的歌词检索，不会删除手机里的文件。」，按钮「取消 / 移除」；点「移除」才调 `viewModel.removeLyricFolder(uriStr)` 并清空状态，取消/点外部仅清空状态。目录名用 `lyricFolderDisplayName(uriStr)` 解码后显示。
+  - 实测（#1 测试机本地 Windows + MuMu，本次本地重新实现并 build 装机）：标题行只显示「歌词文件夹 … ＋ 添加」无数量 ✅；点 `Music/测试集` 行尾 × 弹出确认框 ✅；点「取消」后文件夹仍在、DataStore 仍有该 URI ✅；再点 × →「移除」后列表变空、DataStore 仅剩空 `folders` 键 ✅；随后通过界面把测试前设备上已有的 `Music/测试集` 重新添加恢复，DataStore 回到原 URI，playlist_song / playCount 基线未变 ✅。
+  - 备注：M50 曾先在云端沙盒里写过补丁但未编译/未装机（未落盘到本地工程）；本次在本地 Windows 环境从 M49（`2d6fa2c`）重新实现并提交。
+  - 备份：`C:\Users\ADXYX\.dsh\备份\通用\xplayer-m50-drawer-count-confirm-20261226\`。

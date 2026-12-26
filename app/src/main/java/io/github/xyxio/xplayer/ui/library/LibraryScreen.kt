@@ -220,6 +220,8 @@ fun LibraryScreen(
     var showVideoDisplaySettings by remember { mutableStateOf(false) }
     // 音乐设置左侧抽屉（在歌单列表页从左边缘右滑拉出，宽 3/4 屏宽）：歌词文件夹管理
     val lyricFolders by viewModel.lyricFolders.collectAsState()
+    // 待确认移除的歌词文件夹（treeUri；非空时弹确认对话框）
+    var lyricFolderRemoveTarget by remember { mutableStateOf<String?>(null) }
     // 歌词文件夹选择器（OpenDocumentTree；授权在回调里持久化）
     val lyricFolderPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree(),
@@ -523,7 +525,7 @@ fun LibraryScreen(
             MusicDrawerContent(
                 lyricFolders = lyricFolders,
                 onAddFolder = { lyricFolderPicker.launch(null) },
-                onRemoveFolder = { viewModel.removeLyricFolder(it) },
+                onRemoveFolder = { lyricFolderRemoveTarget = it },
                 onClose = { animateDrawerTo(-drawerWidthPx) },
             )
         }
@@ -531,6 +533,24 @@ fun LibraryScreen(
     } // end BoxWithConstraints
 
     // ---------- 弹窗 ----------
+    // 移除歌词文件夹二次确认（点文件夹行的 × 触发）
+    lyricFolderRemoveTarget?.let { uriStr ->
+        val folderName = remember(uriStr) { lyricFolderDisplayName(uriStr) }
+        AlertDialog(
+            onDismissRequest = { lyricFolderRemoveTarget = null },
+            title = { Text("移除歌词文件夹") },
+            text = {
+                Text("确定将「$folderName」从歌词文件夹中移除吗？\n只会取消该文件夹的歌词检索，不会删除手机里的文件。")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.removeLyricFolder(uriStr)
+                    lyricFolderRemoveTarget = null
+                }) { Text("移除") }
+            },
+            dismissButton = { TextButton(onClick = { lyricFolderRemoveTarget = null }) { Text("取消") } },
+        )
+    }
 
     if (showDisplaySettings) {
         SongDisplaySettingsDialog(
@@ -2132,8 +2152,8 @@ private fun androidx.compose.foundation.layout.BoxScope.PlaylistPageSwipeHandle(
 /**
  * 音乐设置左侧抽屉内容（宽占屏 3/4、全高，单页直接是歌词文件夹设置）：
  * - 头部标题行（无色块横幅）：音符图标 + 「音乐」标题 + 右侧 × 关闭，下方分隔线；
- * - 正文：歌词文件夹标题行（名称 + 计数 + 「添加」按钮同一行）+ 细分隔线 + 文件夹列表（× 移除），
- *   设置即时生效，无确认按钮、无提示文案；
+ * - 正文：歌词文件夹标题行（名称 + 「添加」按钮同一行，不显示数量）+ 细分隔线 + 文件夹列表（× 弹出确认后移除），
+ *   设置即时生效，无确认按钮（移除需二次确认）、无提示文案；
  * - 退出：点右侧遮罩空白处、在抽屉内空白处从右向左滑（>60px）、头部 ×、系统返回键。
  */
 @Composable
@@ -2197,7 +2217,7 @@ private fun MusicDrawerContent(
                 .weight(1f)
                 .verticalScroll(rememberScrollState()),
         ) {
-            // 标题行：名称 + 计数 + 添加按钮（同一行）
+            // 标题行：名称 + 添加按钮（同一行；不显示数量）
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
@@ -2206,11 +2226,6 @@ private fun MusicDrawerContent(
                     "歌词文件夹",
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
-                )
-                Text(
-                    "${lyricFolders.folders.size} 个",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
                 )
                 TextButton(onClick = onAddFolder) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
