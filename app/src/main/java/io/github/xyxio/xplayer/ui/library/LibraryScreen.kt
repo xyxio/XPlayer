@@ -344,6 +344,20 @@ fun LibraryScreen(
         animateDrawerTo(-drawerWidthPx)
     }
 
+    // 歌单列表页全页右滑/左滑手势：挂在 Scaffold 外层 Box（祖先节点）上，正常命中链路先到子节点，
+    // 普通点击与竖向滚动不消费；只在横向拖动过 touchSlop 后接管（M53 修复：原先全页透明覆盖 Box 把 FAB/歌单行/顶栏 Tab 点击全拦了）
+    val playlistSwipeModifier = rememberPlaylistPageSwipeModifier(
+        drawerWidthPx = drawerWidthPx,
+        enabled = { isAudio && selectedPlaylist == null && !selection.active },
+        currentOffset = { drawerOffset },
+        onOffsetChange = { v ->
+            currentCancelDrawerAnimation()
+            drawerOffset = v
+        },
+        onSettle = animateDrawerTo,
+        onSwipeLeft = { drawerScope.launch { pagerState.animateScrollToPage(1) } },
+    )
+    Box(Modifier.fillMaxSize().then(playlistSwipeModifier)) {
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         // 底部迷你播放条：仅音乐侧且已有正在播放的歌曲时显示（点歌曲后在横幅里播放，而不是直接进详情页）
@@ -514,19 +528,7 @@ fun LibraryScreen(
         }
     }
 
-    // ---- 歌单列表页全页右滑热区：拉出音乐设置抽屉 ----
-    if (isAudio && selectedPlaylist == null && !selection.active) {
-        PlaylistPageSwipeHandle(
-            drawerWidthPx = drawerWidthPx,
-            currentOffset = { drawerOffset },
-            onOffsetChange = {
-                currentCancelDrawerAnimation()
-                drawerOffset = it
-            },
-            onSettle = animateDrawerTo,
-            onSwipeLeft = { drawerScope.launch { pagerState.animateScrollToPage(1) } },
-        )
-    }
+    } // end Box(playlistSwipeModifier)
 
     // ---- 左侧抽屉面板与压暗遮罩（宽 = 屏幕宽 75%，高 = 全高） ----
     if (drawerIsOpen) {
@@ -2143,83 +2145,92 @@ private fun AddToVideoPlaylistDialog(
 }
 
 /**
- * 歌单列表页全页右滑拉出手柄（参考 APlayer 左侧导航抽屉）：
- * - 覆盖歌单列表页整个区域，任意位置向右滑都能拉出抽屉（不再局限左边缘窄条）；
- * - 竖向滚动由方向判定保护（位移超过 touchSlop 时判定主方向：横向主导且向右才消费拉抽屉，竖滚不消费、照常交给下层）；
- * - 主方向为「向左」时程序化切到视频页（全页热区会先于 Pager 收到事件，直接调用 onSwipeLeft 委托 pagerState 切页）；
- * - 不使用 systemGestureExclusion：全页热区超出系统单侧排除区上限（200dp），且中部滑动不涉及系统返回手势。
+ * 歌单列表页全页右滑/左滑手势（参考 APlayer 左侧导航抽屉），返回挂在 Scaffold 外层 Box 上的 modifier：
+ * - 作为祖先节点参与命中链路：普通点击、按钮、列表竖向滚动先正常到子节点，本节点不消费，直接放行；
+ * - 手指按下时读 [enabled]（仅音乐根页、非多选模式、抽屉未打开时响应）；不启用时完全不 Tracking、不消费；
+ * - 位移超过 touchSlop 判定主方向：横向主导且向右 → consume 并跟手拉抽屉；横向主导且向左 → 切到视频页；
+ *   竖向主导 → 不消费，交给列表滚动；
+ * - 松手按「位置 > 40% 屏宽 或 向右速度」决定展开/收回；
+ * - 不使用 systemGestureExclusion（全页手势超出系统单侧排除区上限）。
  */
 @Composable
-private fun androidx.compose.foundation.layout.BoxScope.PlaylistPageSwipeHandle(
+private fun rememberPlaylistPageSwipeModifier(
     drawerWidthPx: Float,
+    enabled: () -> Boolean,
     currentOffset: () -> Float,
     onOffsetChange: (Float) -> Unit,
     onSettle: (Float) -> Unit,
     onSwipeLeft: () -> Unit,
-) {
+): Modifier {
+    val currentEnabled by androidx.compose.runtime.rememberUpdatedState(enabled)
     val currentOnOffset by androidx.compose.runtime.rememberUpdatedState(onOffsetChange)
     val currentOffsetProvider by androidx.compose.runtime.rememberUpdatedState(currentOffset)
     val currentOnSettle by androidx.compose.runtime.rememberUpdatedState(onSettle)
     val currentOnSwipeLeft by androidx.compose.runtime.rememberUpdatedState(onSwipeLeft)
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .pointerInput(drawerWidthPx) {
-                awaitPointerEventScope {
-                    val slop = viewConfiguration.touchSlop
-                    while (true) {
-                        // 等待第一根按下的手指（用公开的 awaitPointerEvent，避免 internal 的 awaitFirstDown）
-                        var found: androidx.compose.ui.input.pointer.PointerInputChange? = null
-                        while (found == null) {
-                            val ev = awaitPointerEvent()
-                            found = ev.changes.firstOrNull { it.pressed }
-                        }
-                        val down = found
-                        val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
-                        tracker.addPosition(down.uptimeMillis, down.position)
-                        var totalDx = 0f
-                        var totalDy = 0f
-                        var dragging = false
-                        var finished = false
-                        while (!finished) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            tracker.addPosition(change.uptimeMillis, change.position)
-                            val dx = change.position.x - change.previousPosition.x
-                            val dy = change.position.y - change.previousPosition.y
-                            if (!dragging) {
-                                totalDx += dx
-                                totalDy += dy
-                                if (abs(totalDx) > slop || abs(totalDy) > slop) {
-                                    // 方向判定：横向且向右才拉抽屉；竖向（滚列表）或向左都交还下层
-                                    if (abs(totalDx) > abs(totalDy) && totalDx > 0f) {
-                                        dragging = true
-                                        change.consume()
-                                        currentOnOffset((currentOffsetProvider() + totalDx).coerceIn(-drawerWidthPx, 0f))
-                                    } else {
-                                        if (totalDx < 0f && abs(totalDx) > abs(totalDy)) currentOnSwipeLeft()
-                                        finished = true
-                                    }
-                                }
-                            } else {
+    return Modifier.pointerInput(drawerWidthPx) {
+        awaitPointerEventScope {
+            val slop = viewConfiguration.touchSlop
+            while (true) {
+                // 等待第一根按下的手指（用公开的 awaitPointerEvent，避免 internal 的 awaitFirstDown）
+                var found: androidx.compose.ui.input.pointer.PointerInputChange? = null
+                while (found == null) {
+                    val ev = awaitPointerEvent()
+                    found = ev.changes.firstOrNull { it.pressed }
+                }
+                val down = found
+                if (!currentEnabled()) {
+                    // 非音乐根页 / 多选模式：完全交给下层，不消费，等本次手势所有手指抬起
+                    var allUp = false
+                    while (!allUp) {
+                        val ev = awaitPointerEvent()
+                        allUp = ev.changes.none { it.pressed }
+                    }
+                    continue
+                }
+                val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                tracker.addPosition(down.uptimeMillis, down.position)
+                var totalDx = 0f
+                var totalDy = 0f
+                var dragging = false
+                var finished = false
+                while (!finished) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    tracker.addPosition(change.uptimeMillis, change.position)
+                    val dx = change.position.x - change.previousPosition.x
+                    val dy = change.position.y - change.previousPosition.y
+                    if (!dragging) {
+                        totalDx += dx
+                        totalDy += dy
+                        if (abs(totalDx) > slop || abs(totalDy) > slop) {
+                            // 方向判定：横向且向右才拉抽屉；竖向（滚列表）或向左都交还下层
+                            if (abs(totalDx) > abs(totalDy) && totalDx > 0f) {
+                                dragging = true
                                 change.consume()
-                                currentOnOffset((currentOffsetProvider() + dx).coerceIn(-drawerWidthPx, 0f))
-                            }
-                            if (change.changedToUp() || !change.pressed) {
-                                if (dragging) {
-                                    val vx = tracker.calculateVelocity().x
-                                    // 拉出超过 40% 或仍有向右速度即视为打开（input swipe 产生的 MOVE 帧少，
-                                    // 末速度常被低估；阈值过严会出现「差一点过半被收回」的体验）
-                                    val open = vx > 400f || currentOffsetProvider() > -drawerWidthPx * 0.6f
-                                    currentOnSettle(if (open) 0f else -drawerWidthPx)
-                                }
+                                currentOnOffset((currentOffsetProvider() + totalDx).coerceIn(-drawerWidthPx, 0f))
+                            } else {
+                                if (totalDx < 0f && abs(totalDx) > abs(totalDy)) currentOnSwipeLeft()
                                 finished = true
                             }
                         }
+                    } else {
+                        change.consume()
+                        currentOnOffset((currentOffsetProvider() + dx).coerceIn(-drawerWidthPx, 0f))
+                    }
+                    if (change.changedToUp() || !change.pressed) {
+                        if (dragging) {
+                            val vx = tracker.calculateVelocity().x
+                            // 拉出超过 40% 或仍有向右速度即视为打开（input swipe 产生的 MOVE 帧少，
+                            // 末速度常被低估；阈值过严会出现「差一点过半被收回」的体验）
+                            val open = vx > 400f || currentOffsetProvider() > -drawerWidthPx * 0.6f
+                            currentOnSettle(if (open) 0f else -drawerWidthPx)
+                        }
+                        finished = true
                     }
                 }
-            },
-    )
+            }
+        }
+    }
 }
 
 /**

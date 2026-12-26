@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1~M52 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮、M31 视频显示设置、M32 视频行更多菜单+移出确认、M33 返回音乐侧逻辑修正、M34 横竖屏切换、M35 对称导航+文件夹添加、M36 自动横竖屏+状态栏避让+空态精简、M37 视频控制栏单行透明重做、M38 视频播放页返回键修复、M39 导入按名称排序+拖拽落位重做、M40 批量多选操作、M41 视频标题取真实文件名、M42 AI 字幕引擎改进、M43 歌词文件夹与音乐设置抽屉+UI 微调、M44 左侧滑出抽屉重做、M45 精简（只认 .lrc、去提示文字）、M46 抽屉单页化、M47 拉出触发范围放宽到全页右滑、M48 抽屉设置页极简化、M49 去头部色块横幅、M50 去数量+移除确认弹窗、M51 遮罩左滑关闭、M52 拖拽双向对称+去遮罩水波纹 均装机验证）· 最后更新 2026-12-26
+> 状态：M1~M53 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮、M31 视频显示设置、M32 视频行更多菜单+移出确认、M33 返回音乐侧逻辑修正、M34 横竖屏切换、M35 对称导航+文件夹添加、M36 自动横竖屏+状态栏避让+空态精简、M37 视频控制栏单行透明重做、M38 视频播放页返回键修复、M39 导入按名称排序+拖拽落位重做、M40 批量多选操作、M41 视频标题取真实文件名、M42 AI 字幕引擎改进、M43 歌词文件夹与音乐设置抽屉+UI 微调、M44 左侧滑出抽屉重做、M45 精简（只认 .lrc、去提示文字）、M46 抽屉单页化、M47 拉出触发范围放宽到全页右滑、M48 抽屉设置页极简化、M49 去头部色块横幅、M50 去数量+移除确认弹窗、M51 遮罩左滑关闭、M52 拖拽双向对称+去遮罩水波纹、M53 修复全页手势拦截点击+真机补充我的华语歌词 均装机验证）· 最后更新 2026-12-26
 
 ## 1. 目标与边界
 
@@ -335,3 +335,19 @@ MediaTrack.coverPath  String?  // 内嵌封面缓存绝对路径（filesDir/cove
     - 白雾水波纹：展开后截屏 before → `input motionevent DOWN 1150 1400` 按住 700ms 截屏 → 右侧遮罩区域（x=960..1250,y=300..2500）逐像素差异 **max=0、changed=0 / 638000 像素**；松手后抽屉关闭 ✅。
     - 测试后真机停在歌单页、抽屉关闭；未添加/修改任何曲库或设置数据。
   - 备份：`C:\Users\ADXYX\.dsh\备份\通用\xplayer-m52-symmetric-drag-20261226\`。
+- **M53 修复全页右滑手势拦截歌单页点击 + 真机补充「我的华语」歌词文件夹（169 首）并实测歌词显示**：
+  - **问题一（M47 回归 bug）**：M47 把右滑拉抽屉的手势从左侧窄条改成全页后，`PlaylistPageSwipeHandle` 变成了 `BoxWithConstraints` 里盖在 `Scaffold` 之上的全屏透明 `Box.pointerInput` 兄弟节点。Compose 命中测试只把事件派给最上层命中的 pointerInput 节点（即使没有 consume），导致音乐根页的**新建歌单 FAB、歌单行点击、顶栏「音乐/视频」分段、右上排序/⋮ 菜单全部无响应**（M52 之前只在抽屉/遮罩自身内点过按钮，未覆盖到底层页面，所以直到 M53 真机建歌单导入歌词时才暴露）。MuMu 复现：点 FAB 与 MyFav 行截图完全无变化。
+  - **修复**：删除全屏覆盖 `PlaylistPageSwipeHandle`；新增 `@Composable rememberPlaylistPageSwipeModifier(...)` 返回 `Modifier.pointerInput(drawerWidthPx)`，挂到包住 `Scaffold` 的 `Box(Modifier.fillMaxSize().then(playlistSwipeModifier))` 上——手势节点成为正常命中链路的**祖先**：普通点击/按钮/列表竖向滚动先到子节点并正常工作，本节点不消费；手指按下时读 `enabled`（`isAudio && selectedPlaylist == null && !selection.active`）不满足则完全忽略、等所有手指抬起后再继续；位移过 touchSlop 判主方向：横向右拉抽屉（consume 跟手）、横向左切视频页、竖向放行；手势逻辑与 M52 一致。
+  - **MuMu #1 回归（M53 装机）**：点新建歌单 FAB → 弹出「新建歌单」输入框 ✅；返回后点 MyFav 行 → 进入歌单详情（带封面的测试歌）✅；从 MyFav 行上起手右滑 → 抽屉正常拉出且未误触歌单行 ✅；点遮罩关闭 → 左滑切到「视频」页（Misc/Speech 视频播放单）✅；点顶栏「音乐」→ 回到音乐根页 ✅；抽屉内「添加」→ 正常拉起系统目录选择器（返回后仍停在抽屉）✅。
+  - **问题二（用户需求）**：手机连上 USB 后，为 `/storage/emulated/0/3/音乐/歌词/` 补充对应 `/3/音乐/我的华语/`（170 个音频文件）的 `.lrc` 歌词。
+    - 来源：① 手机旧播放器缓存 `Android/data/remix.myplayer/lyric/` 的 175 个 lrc（tar 拉回，按归一化歌名匹配）；② 网易云官方歌词（cloudsearch + song/lyric 接口，按 歌名+歌手+时长 评分）；③ LRCLIB 社区同步歌词（繁→简）。对自动匹配可疑的做人工核对；拉取 4 首疑难音频用 Shazam 声纹识别确认版本：《指纹》=杜宣达版、《梦回还》=呦猫UNEKO（王权篇 OP）、《沦陷》=王靖雯原版、**《鸳鸯戏》文件实际内容为英文歌《Blood Moon》(VANTABLACK) 与歌名不符**。
+    - 成品：`D:\DSH\音视频播放器\m53_lyrics\output\我的华语\` **169 个 .lrc**（UTF-8 无 BOM、简体、≥5 行时间轴、时间戳单调；来源约：网易云 110、LRCLIB 44、旧播放器缓存 15）。唯一缺 **《鸳鸯戏》**（文件与歌名不符，跳过错配）；《爱人错过》本地 4:52 但 LRCLIB 时间轴只到 3:28（已有部分同步正常）。
+    - 推送手机：PC tar 打包（USTAR，中文名 UTF-8）→ `adb push /sdcard/_m53_lrc.tar` → 手机 `tar xf ... -C '/storage/emulated/0/3/音乐/歌词'` → `/storage/emulated/0/3/音乐/歌词/我的华语/` 169 个文件 692K。手机端目录选择器添加 `3/音乐/歌词` 并授权 → DataStore `files/datastore/lyric_folders.preferences_pb` 写入 `content://com.android.externalstorage.documents/tree/primary%3A3%2F%E9%9F%B3%E4%B9%90%2F%E6%AD%8C%E8%AF%8D`；抽屉显示「3/音乐/歌词」。
+    - **真机实测（iQOO V2352GA，Android 16，1260×2800，density 560）**：`install -r` M53 43.6 秒 Success。新建临时歌单 `LyricTest` → 添加歌曲 → 选择文件（vivo 系统文件选择器）→ 勾选《爱错》《爱人错过》《爱我还是他》→ 完成导入（3 首入库，封面缓存生成 -2.img/-3.img）→ 点播进入播放页：
+      - 《爱我还是他》陶喆（网易云官方）：0:20 高亮「黑暗中的我们都没有说话」、1:53 高亮「这是不是命运对我的惩罚」，与进度吻合 ✅
+      - 《爱错》王力宏（LRCLIB）：0:03 起显示「北风毫不留情 把叶子吹落 …」及后续行 ✅
+      - 《爱人错过》告五人（LRCLIB）：0:04 显示歌词；0:52 高亮「走过 路过 没遇过」对应时间轴 [00:47.99]→[00:52.59] ✅
+      - 证明：SAF 持久授权在真机 Android 16 生效、`collectLyricFiles` 递归子目录「我的华语」生效、归一化歌名匹配与歌词解析/滚动高亮正常。
+    - **测试数据已完全清理**：导入前用设备 `sqlite3 databases/xplayer.db ".dump"` 备份（413,406 字节）；测试后 `am force-stop` → 删除 `files/covers/-2.img`、`-3.img`、删除 DB/WAL/SHM → 将备份 SQL 通过 stdin 导入 → `pragma integrity_check`=ok、`media_track`=1167、`sum(length(title))`=19233、`sum(length(filePath))`=64749、`max(id)`=1000103925、`playlist`=0、`playlist_song`=0、`sqlite_sequence` 空、covers 空；删除空 `files/lyrics` 目录；重启后显示「还没有歌单」，歌词文件夹配置保留。MuMu #1 歌单/曲库基线未改动。
+  - 涉及文件：`app/src/main/java/io/github/xyxio/xplayer/ui/library/LibraryScreen.kt`（仅此一个源码文件）。
+  - 备份：`C:\Users\ADXYX\.dsh\备份\通用\xplayer-m53-lyrics-and-swipe-fix-20261226\`（改前 LibraryScreen.kt、README.md、DESIGN.md）。交付 APK：`XPlayer-debug-20261226-m53.apk`。
