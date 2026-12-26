@@ -505,12 +505,35 @@ fun LibraryScreen(
     if (drawerIsOpen) {
         val drawerRightPx = (drawerWidthPx + drawerOffset).coerceIn(0f, totalWidthPx)
         val fraction = (drawerRightPx / drawerWidthPx).coerceIn(0f, 1f)
-        // 右侧剩余区域遮罩（点击关闭）
+        // 右侧剩余区域遮罩（点击关闭；向左滑也关闭——两种操作都有反馈）
+        var scrimDragDx by remember { mutableFloatStateOf(0f) }
         Box(
             Modifier
                 .fillMaxSize()
                 .offset { androidx.compose.ui.unit.IntOffset(drawerRightPx.roundToInt(), 0) }
                 .background(Color.Black.copy(alpha = 0.5f * fraction))
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { scrimDragDx = 0f },
+                        onDragEnd = {
+                            // 左滑超过 40px 视为关闭；不足则回弹回打开状态，避免停在半开位置
+                            if (scrimDragDx < -40f) animateDrawerTo(-drawerWidthPx) else animateDrawerTo(0f)
+                            scrimDragDx = 0f
+                        },
+                        onDragCancel = {
+                            scrimDragDx = 0f
+                            animateDrawerTo(0f)
+                        },
+                    ) { change, dragAmount ->
+                        // 向右滑（拉回）或向左滑都跟随手指移动抽屉：向左收、向右则停住不动
+                        change.consume()
+                        if (dragAmount < 0f) {
+                            scrimDragDx += dragAmount
+                            val next = (drawerOffset + dragAmount * 0.9f).coerceIn(-drawerWidthPx, 0f)
+                            drawerOffset = next
+                        }
+                    }
+                }
                 .clickable { animateDrawerTo(-drawerWidthPx) },
         )
         Surface(
