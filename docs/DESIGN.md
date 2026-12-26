@@ -313,7 +313,7 @@ MediaTrack.coverPath  String?  // 内嵌封面缓存绝对路径（filesDir/cove
   - 备份：`C:\Users\ADXYX\.dsh\备份\通用\xplayer-m51-scrim-swipe-20261226\`。
 - **M52 抽屉拖拽双向对称 + 去掉空白处白雾水波纹（另尝试真机 USB 调试）**：
   - 用户反馈：① 向外拉到一半时可以选择往回推，但向内推到一半时不能往回拉，操作体验不对称；② 点击或按住空白处时不需要显示白雾蒙层；③ 想用 USB 连接真机让我直接调试。
-  - 真机检查：`adb devices -l` 只有 3 个 MuMu 模拟器；Windows PnP 能看到 `iQOO Z9 Turbo 长续航版`（VID_2D95&PID_6012），但只暴露 MI_00 WPD/MTP 与 MI_01 USB 大容量存储两个接口，**没有 ADB 调试接口**——手机侧 USB 调试未开启或未授权，因此暂无法在真机上装机/调试（已告知用户开启路径：开发者选项 → USB 调试（以及 iQOO 的「USB调试（安全设置）」用于模拟点击），授权后即可识别）。本轮所有验证仍在 MuMu #1 完成。
+  - 真机检查与最终真机验证：起初 `adb devices -l` 只有 3 个 MuMu 模拟器；Windows PnP 能看到 `iQOO Z9 Turbo 长续航版` 但只暴露 MTP/大容量存储接口，无 ADB 接口。用户开启 USB 调试后设备以 `unauthorized` 出现，用户点「一律允许」授权后 adb 识别为真机 `iQOO V2352GA`（Android 16，物理 1260×2800，density 560，USB transport）。随后将同一份 M52 APK `adb install -r` 到真机（24 秒，Success，`lastUpdateTime=2026-12-26 15:44:20`，保留原数据）并启动；真机为竖屏 360dp 宽，抽屉实测宽 945px = 75% 屏宽。真机 `input motionevent` 注入正常，完成全套实测（见下方真机实测），手机端原为空白调试包（无歌单/无歌词文件夹），测试未改动其数据。安装命令与记录：`adb -s 10CF640KLG002H9 install -r XPlayer-debug-20261226-m52.apk`；APK 与 MuMu 验证版为同一文件。
   - 实现（`LibraryScreen.kt`）：
     - 抽屉状态新增 `drawerAnimJob`，`animateDrawerTo` 先取消旧动画再启动，`cancelDrawerAnimation` 在任一拖动开始时调用，避免收尾动画与手指拖动打架；`PlaylistPageSwipeHandle` 的 `onOffsetChange` 也先取消动画。
     - 双判定规则：`settleDrawerByPosition(vx)`（抽屉本体松手：`vx>400` 展开、`vx<-400` 收起，否则 `drawerOffset > -drawerWidthPx*0.5` 展开）；`settleDrawerFromScrim(startOffset, vx)`（右侧空白遮罩松手：`drawerOffset < startOffset-4px` 或 `vx<-400` 关闭，否则保持展开——保留 M51「空白处左滑=点击关闭」语义，同时支持左推后拉回起点保持展开）。
@@ -327,4 +327,11 @@ MediaTrack.coverPath  String?  // 内嵌封面缓存绝对路径（filesDir/cove
     - 白雾水波纹：抽屉展开后截屏 before，再 `input motionevent DOWN 1750 700` 按住 700ms 截屏；右侧遮罩区域（x1450-1900,y120-1000）与按住前 **逐像素差异为 0**；抽屉内部空白（x300-1300,y400-1000）按住 vs before 差异也为 0 → 无白雾/涟漪 ✅。
     - 按钮可用性：点「添加」正常拉起系统目录选择器（返回后抽屉保持展开）；点文件夹行 × 弹出「移除歌词文件夹」确认框，点取消后抽屉保持展开、DataStore 仍为 `Music/测试集` ✅。
     - 测试未修改任何数据（歌词文件夹仍为 `Music/测试集`，歌单/播放统计基线不变）。
+  - **真机实测（iQOO V2352GA，Android 16，1260×2800 竖屏，density 560；本次 ADB 直连装机实测）**：
+    - 启动后歌单页右滑 `200→900`（y=1500）→ 抽屉拉出，宽约 945px（75%）✅；点击右侧空白 `1100,1500` 关闭 ✅。
+    - 外拉半程再推回：`DOWN 150→MOVE 650`（拉出 500px，截图抽屉半开约 495px）→ 不松手 `MOVE 650→160` → `UP`：抽屉关闭回歌单页（截图 `m52_phone_out_half.png` / `m52_phone_out_pushback_closed.png`）✅。
+    - 抽屉本体左推中途拉回：展开后 `DOWN 700→MOVE 400`（左移 300px，截图抽屉左边缘到 x≈675）→ 不松手 `MOVE 400→700` → `UP`：恢复全展开（`m52_phone_body_pushed.png` / `m52_phone_body_back_open.png`）✅。
+    - 右侧遮罩左推中途拉回：`DOWN 1150→MOVE 850`（左推 300px，截图抽屉左移）→ 不松手 `MOVE 850→1150` → `UP`：保持全展开（`m52_phone_scrim_pushed.png` / `m52_phone_scrim_back_open.png`）✅。
+    - 白雾水波纹：展开后截屏 before → `input motionevent DOWN 1150 1400` 按住 700ms 截屏 → 右侧遮罩区域（x=960..1250,y=300..2500）逐像素差异 **max=0、changed=0 / 638000 像素**；松手后抽屉关闭 ✅。
+    - 测试后真机停在歌单页、抽屉关闭；未添加/修改任何曲库或设置数据。
   - 备份：`C:\Users\ADXYX\.dsh\备份\通用\xplayer-m52-symmetric-drag-20261226\`。
