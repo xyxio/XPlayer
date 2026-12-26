@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1~M53 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮、M31 视频显示设置、M32 视频行更多菜单+移出确认、M33 返回音乐侧逻辑修正、M34 横竖屏切换、M35 对称导航+文件夹添加、M36 自动横竖屏+状态栏避让+空态精简、M37 视频控制栏单行透明重做、M38 视频播放页返回键修复、M39 导入按名称排序+拖拽落位重做、M40 批量多选操作、M41 视频标题取真实文件名、M42 AI 字幕引擎改进、M43 歌词文件夹与音乐设置抽屉+UI 微调、M44 左侧滑出抽屉重做、M45 精简（只认 .lrc、去提示文字）、M46 抽屉单页化、M47 拉出触发范围放宽到全页右滑、M48 抽屉设置页极简化、M49 去头部色块横幅、M50 去数量+移除确认弹窗、M51 遮罩左滑关闭、M52 拖拽双向对称+去遮罩水波纹、M53 修复全页手势拦截点击+真机补充我的华语歌词 均装机验证）· 最后更新 2026-12-26
+> 状态：M1~M54 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮、M31 视频显示设置、M32 视频行更多菜单+移出确认、M33 返回音乐侧逻辑修正、M34 横竖屏切换、M35 对称导航+文件夹添加、M36 自动横竖屏+状态栏避让+空态精简、M37 视频控制栏单行透明重做、M38 视频播放页返回键修复、M39 导入按名称排序+拖拽落位重做、M40 批量多选操作、M41 视频标题取真实文件名、M42 AI 字幕引擎改进、M43 歌词文件夹与音乐设置抽屉+UI 微调、M44 左侧滑出抽屉重做、M45 精简（只认 .lrc、去提示文字）、M46 抽屉单页化、M47 拉出触发范围放宽到全页右滑、M48 抽屉设置页极简化、M49 去头部色块横幅、M50 去数量+移除确认弹窗、M51 遮罩左滑关闭、M52 拖拽双向对称+去遮罩水波纹、M53 修复全页手势拦截点击+真机补充我的华语歌词、M54 抽屉去音乐大标题+两级分隔线 均装机验证）· 最后更新 2026-12-26
 
 ## 1. 目标与边界
 
@@ -351,3 +351,17 @@ MediaTrack.coverPath  String?  // 内嵌封面缓存绝对路径（filesDir/cove
     - **测试数据已完全清理**：导入前用设备 `sqlite3 databases/xplayer.db ".dump"` 备份（413,406 字节）；测试后 `am force-stop` → 删除 `files/covers/-2.img`、`-3.img`、删除 DB/WAL/SHM → 将备份 SQL 通过 stdin 导入 → `pragma integrity_check`=ok、`media_track`=1167、`sum(length(title))`=19233、`sum(length(filePath))`=64749、`max(id)`=1000103925、`playlist`=0、`playlist_song`=0、`sqlite_sequence` 空、covers 空；删除空 `files/lyrics` 目录；重启后显示「还没有歌单」，歌词文件夹配置保留。MuMu #1 歌单/曲库基线未改动。
   - 涉及文件：`app/src/main/java/io/github/xyxio/xplayer/ui/library/LibraryScreen.kt`（仅此一个源码文件）。
   - 备份：`C:\Users\ADXYX\.dsh\备份\通用\xplayer-m53-lyrics-and-swipe-fix-20261226\`（改前 LibraryScreen.kt、README.md、DESIGN.md）。交付 APK：`XPlayer-debug-20261226-m53.apk`。
+- **M54 抽屉视觉层级：去掉「🎵 音乐」大标题 + 分隔线加深并分两级**：
+  - 用户反馈：① 设置界面的分隔符太浅；② 大项与小项之间的分隔符样式长得一样；③ 「音乐界面的大标题」之前说好了不需要，也没删干净。
+  - 定位：`MusicDrawerContent`（`LibraryScreen.kt`）头部仍是 🎵 音符图标 + 「音乐」`titleLarge` 大标题 + ×；分隔线三处中，头部下为 `HorizontalDivider()`（1dp、outlineVariant #2B3A4C、通栏），「歌词文件夹」下与文件夹条目之间都是 `0.5dp outlineVariant.copy(alpha=0.5f)`、缩进 20dp。真机截图取色：抽屉底 `(26,38,50)`；改前头部线 4px `(43,58,76)`（仅比底亮 ~20）、分组线与条目线 2px `(35,48,63)`（仅亮 ~10，几乎看不见）→ 三类线在视觉上都像很淡的细线，层级无区分。
+  - 修改（仅 `MusicDrawerContent`）：
+    - 头部：删除 `Icons.Default.MusicNote` 图标与「音乐」`titleLarge` 大标题；头部 Row 改为 `Arrangement.End`，只保留右侧 × `IconButton`（`statusBarsPadding` + 上下 padding 4dp，比原来更紧凑）；无障碍描述「关闭」不变。
+    - 新增局部配色：`sectionDividerColor = outline.copy(alpha=0.9f)`、`itemDividerColor = outline.copy(alpha=0.5f)`（`outline=#5A7189`）。
+    - 大项分隔线（2 处：头部 Row 下；「歌词文件夹」分组标题 Row 下）：`HorizontalDivider(thickness=1.5.dp, color=sectionDividerColor)`，通栏不缩进。
+    - 小项分隔线（文件夹条目之间）：`HorizontalDivider(modifier=padding(start=20.dp,end=20.dp), thickness=0.75.dp, color=itemDividerColor)`，细、较淡、左右缩进。
+  - 实测（真机 iQOO V2352GA 1260×2800 + MuMu #1）：
+    - 真机 M54 装机 `lastUpdateTime=19:59:02`，右滑拉出抽屉截图 `m54_phone_drawer_after.png`：头部不再有「🎵 音乐」大标题，仅右上 ×；「歌词文件夹 ＋ 添加」行头尾各一条明显粗亮通栏线；文件夹行「3/音乐/歌词 ×」下为细淡缩进线。
+    - 像素取色对比（x=700 列）：大项线 **6px `(84,106,129)`**（比底亮 +58/+68/+79），小项线 **3px `(58,76,94)`**（比底亮 +32/+38/+44）；改前分别为 4px `(43,58,76)` 与 2px `(35,48,63)`。大项线通栏 945px，小项线左右缩进 70px（x≈70..875）。
+    - MuMu #1（1920×1080）：装机后右滑拉出抽屉，同样无大标题、大/小两级线清晰；临时添加 `Music` 文件夹后两条文件夹行之间的分隔线为细淡缩进线、与上方两条大项线明显不同（截图 `m54_mumu_two_folders.png`）；确认弹窗移除该临时文件夹后 DataStore 恢复为仅 `Music/测试集`；点右上 × 关闭抽屉回到歌单页（`m54_mumu_after_x.png`）、右滑重新拉出正常、长拖 > 半宽关闭正常（`m54_mumu_after_drag_close2.png`），歌单/曲目基线（3 歌单/6 曲目）未变。
+    - 真机测试后抽屉保持打开状态展示新界面；歌词文件夹配置仍为 `3/音乐/歌词`；未改动用户数据。
+  - 备份：`C:\Users\ADXYX\.dsh\备份\通用\xplayer-m54-drawer-hierarchy-20261226\`（改前 `LibraryScreen.kt`、README.md、DESIGN.md）；交付 APK：`XPlayer-debug-20261226-m54.apk`。

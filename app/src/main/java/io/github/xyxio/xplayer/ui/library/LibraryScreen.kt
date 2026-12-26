@@ -2235,8 +2235,11 @@ private fun rememberPlaylistPageSwipeModifier(
 
 /**
  * 音乐设置左侧抽屉内容（宽占屏 3/4、全高，单页直接是歌词文件夹设置）：
- * - 头部标题行（无色块横幅）：音符图标 + 「音乐」标题 + 右侧 × 关闭，下方分隔线；
- * - 正文：歌词文件夹标题行（名称 + 「添加」按钮同一行，不显示数量）+ 细分隔线 + 文件夹列表（× 弹出确认后移除），
+ * - 头部：只保留右侧 × 关闭按钮（原「🎵 音乐」大标题按用户要求移除，不再有标题与音符图标）；
+ * - 分隔线分两级（M54）：
+ *   · 大项分隔线（头部下、分组标题「歌词文件夹」下）：1.5dp、outline 90%、通栏，明显更粗更亮；
+ *   · 小项分隔线（文件夹条目之间）：0.75dp、outline 50%、左右缩进 20dp，更细更淡——与大项线明确区分；
+ * - 正文：歌词文件夹标题行（名称 + 「添加」按钮同一行，不显示数量）+ 文件夹列表（× 弹出确认后移除），
  *   设置即时生效，无确认按钮（移除需二次确认）、无提示文案；
  * - 退出：点右侧遮罩空白处、在遮罩或抽屉空白处向左滑（跟手且可中途反向拉回，松手按位置/速度决定展开或收起）、头部 ×、系统返回键。
  */
@@ -2247,31 +2250,23 @@ private fun MusicDrawerContent(
     onRemoveFolder: (String) -> Unit,
     onClose: () -> Unit,
 ) {
+    // 分隔线配色：大项用 outline 高不透明度（明显）、小项用 outline 半透明（细淡但清晰可见）；
+    // 深色抽屉底约 #1A2632，outline=#5A7189：大项约 (84,106,128)、小项约 (58,76,94)，原小项仅 ~(32,46,59) 太浅
+    val sectionDividerColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.9f)
+    val itemDividerColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
     // 水平拖拽（双向跟手：推入/拉回）统一由父级 Surface 的 pointerInput 处理，避免只认左滑
     Column(
         Modifier.fillMaxSize(),
     ) {
-        // 头部标题行（无色块横幅，与正文风格一致；statusBarsPadding 避开状态栏时钟）：图标 + 标题 + × 关闭
+        // 头部：仅右侧 × 关闭按钮（原「🎵 音乐」大标题已移除；statusBarsPadding 避开状态栏时钟）
         Row(
             Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(start = 24.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                .padding(start = 24.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.End,
         ) {
-            Icon(
-                Icons.Default.MusicNote,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(28.dp),
-            )
-            Spacer(Modifier.width(12.dp))
-            Text(
-                "音乐",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-            )
             IconButton(onClick = onClose) {
                 Icon(
                     Icons.Default.Close,
@@ -2281,14 +2276,15 @@ private fun MusicDrawerContent(
             }
         }
 
-        HorizontalDivider()
+        // 大项分隔线：头部与设置正文之间（粗、亮、通栏）
+        HorizontalDivider(thickness = 1.5.dp, color = sectionDividerColor)
         // 正文：歌词文件夹设置（设置即时生效，无需确认按钮）
         Column(
             Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState()),
         ) {
-            // 标题行：名称 + 添加按钮（同一行；不显示数量）
+            // 分组标题行：名称 + 添加按钮（同一行；不显示数量）
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
@@ -2304,11 +2300,8 @@ private fun MusicDrawerContent(
                     Text("添加")
                 }
             }
-            HorizontalDivider(
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp),
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-            )
+            // 大项分隔线：分组标题与下方小项列表之间（与头部下分隔线同样式：粗、亮、通栏）
+            HorizontalDivider(thickness = 1.5.dp, color = sectionDividerColor)
             lyricFolders.folders.forEach { uriStr ->
                 val name = remember(uriStr) { lyricFolderDisplayName(uriStr) }
                 Row(
@@ -2334,10 +2327,11 @@ private fun MusicDrawerContent(
                         Icon(Icons.Default.Close, contentDescription = "移除", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
+                // 小项分隔线：同一分组内文件夹条目之间（细、淡、左右缩进 20dp）
                 HorizontalDivider(
                     modifier = Modifier.padding(start = 20.dp, end = 20.dp),
-                    thickness = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    thickness = 0.75.dp,
+                    color = itemDividerColor,
                 )
             }
         }
