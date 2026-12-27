@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1~M59 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮、M31 视频显示设置、M32 视频行更多菜单+移出确认、M33 返回音乐侧逻辑修正、M34 横竖屏切换、M35 对称导航+文件夹添加、M36 自动横竖屏+状态栏避让+空态精简、M37 视频控制栏单行透明重做、M38 视频播放页返回键修复、M39 导入按名称排序+拖拽落位重做、M40 批量多选操作、M41 视频标题取真实文件名、M42 AI 字幕引擎改进、M43 歌词文件夹与音乐设置抽屉+UI 微调、M44 左侧滑出抽屉重做、M45 精简（只认 .lrc、去提示文字）、M46 抽屉单页化、M47 拉出触发范围放宽到全页右滑、M48 抽屉设置页极简化、M49 去头部色块横幅、M50 去数量+移除确认弹窗、M51 遮罩左滑关闭、M52 拖拽双向对称+去遮罩水波纹、M53 修复全页手势拦截点击+真机补充我的华语歌词、M54 抽屉去音乐大标题+两级分隔线、M55 抽屉去头部只留滑动开合、M56 图标列对齐+迷你条四键+右缘收紧、M57 通知栏媒体控件加「循环方式」按钮、M58 锁屏媒体卡片、M59 播放页编辑标签入口 均真机验证）· 最后更新 2026-12-27
+> 状态：M1~M60 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮、M31 视频显示设置、M32 视频行更多菜单+移出确认、M33 返回音乐侧逻辑修正、M34 横竖屏切换、M35 对称导航+文件夹添加、M36 自动横竖屏+状态栏避让+空态精简、M37 视频控制栏单行透明重做、M38 视频播放页返回键修复、M39 导入按名称排序+拖拽落位重做、M40 批量多选操作、M41 视频标题取真实文件名、M42 AI 字幕引擎改进、M43 歌词文件夹与音乐设置抽屉+UI 微调、M44 左侧滑出抽屉重做、M45 精简（只认 .lrc、去提示文字）、M46 抽屉单页化、M47 拉出触发范围放宽到全页右滑、M48 抽屉设置页极简化、M49 去头部色块横幅、M50 去数量+移除确认弹窗、M51 遮罩左滑关闭、M52 拖拽双向对称+去遮罩水波纹、M53 修复全页手势拦截点击+真机补充我的华语歌词、M54 抽屉去音乐大标题+两级分隔线、M55 抽屉去头部只留滑动开合、M56 图标列对齐+迷你条四键+右缘收紧、M57 通知栏媒体控件加「循环方式」按钮、M58 锁屏媒体卡片、M59 播放页编辑标签入口、M60 标签编辑只留歌名/歌手 均真机验证）· 最后更新 2026-12-27
 
 ## 1. 目标与边界
 
@@ -447,3 +447,17 @@ MediaTrack.coverPath  String?  // 内嵌封面缓存绝对路径（filesDir/cove
     - 还原：force-stop 后 `UPDATE media_track SET title='我不难过', artist='孙燕姿', album='未完成' WHERE id=-1` → 查回原值 `我不难过|孙燕姿|未完成`；重启 App 再进播放页显示原中文标题/歌手与铅笔按钮（`m59_restored_player.png`）。数据库 `media_track`=1185、`playlist`=1、`playlist_song`=18 未变；测试点播使《我不难过》playCount 4→6（正常播放行为）。测试结束已暂停并返回根页（`m59_phone_final.png`）。
     - 说明：旧 `TrackMenu`（含编辑标签/裁剪歌曲菜单项）及 `LibraryScreen` 里 `editTagsTarget` 分支保留未删（已无入口，历史代码）；`EditTagsDialog` 现由两处共用（LibraryScreen 传 track 字段，PlayerScreen 传 PlaybackUi 字段）。
   - 备份：`C:\Users\ADXYX\.dsh\备份\通用\xplayer-m59-player-tag-edit-20261227\`（改前 LibraryScreen.kt、PlayerScreen.kt、PlayerViewModel.kt、README.md、DESIGN.md；新增 `ui/EditTagsDialog.kt`）；交付 APK：`XPlayer-debug-20261227-m59.apk`。
+- **M60 编辑标签精简：只保留「歌名」「歌手」，移除「专辑」编辑**：
+  - 用户需求：「编辑标签这个功能只需要保留歌名和歌手的编辑就好，不需要保留专辑的编辑」。
+  - 实现：
+    - `ui/EditTagsDialog.kt`：删除「专辑」`OutlinedTextField` 及 `initialAlbum` / `album` 参数；签名改为 `EditTagsDialog(initialTitle: String, initialArtist: String?, onDismiss, onConfirm: (title: String, artist: String?) -> Unit)`（歌名必填、歌手可空，歌名为空「保存」禁用不变；`remember(initialTitle, initialArtist)`）。
+    - `PlayerScreen.kt`：弹窗调用只传 `initialTitle = ui.title`、`initialArtist = ui.artist.takeIf { it.isNotBlank() }`，`onConfirm = { title, artist -> viewModel.updateCurrentPlayingTags(title, artist); showTagEditor = false }`。
+    - `PlayerViewModel.kt`：`updateCurrentPlayingTags(title, artist)`、`refreshPlayingMetadata(trackId, title, artist)` 去掉 album 参数；元数据改为 `item.mediaMetadata.buildUpon().setTitle(title).setArtist(artist).build()`（**不再调用 setAlbumTitle**，`buildUpon` 保留原有 albumTitle）；移除 M59 为回填专辑而加的 `PlaybackUi.album` 字段及其映射（不再需要）。
+    - `MediaTrackDao.kt`：`updateTags(id,title,artist,album)` → `updateTitleArtist(id, title, artist)`，SQL 改为 `UPDATE media_track SET title = :title, artist = :artist WHERE id = :id AND uploaded = 1`（不再触碰 album 列）。
+    - `MediaRepository.updateTrackTags(id, title, artist)`、`LibraryViewModel.updateTrackTags(id, title, artist)`、`LibraryScreen` 里 `EditTagsDialog` 的调用同步改为两参（保存后依然写库并重启播放队列元数据 → 播放页/迷你条/通知栏/锁屏标题即时刷新、进度不跳，与 M59 一致）。
+  - 真机实测（iQOO V2352GA，Android 16；M60 装机 `lastUpdateTime=2026-12-27 18:48:37`，vivo 超级守护拦截自动点「授权本次安装」后 Success）：
+    - 播放《我不难过》→ 点播放页铅笔「编辑标签」→ 弹窗（`m60_dialog.png`）：**只有「歌名」「歌手」两个输入框**，回填 我不难过 / 孙燕姿；UI 树只有 2 个 `EditText`、无「专辑」文本/输入框 ✅。
+    - 键盘弹出后把歌名改为 `TEST_TITLE2`、歌手改为 `TEST_ARTIST2` → 点保存（`m60_after_save.png`）：播放页标题 **TEST_TITLE2** / 歌手 **TEST_ARTIST2**、Toast「标签已保存」、进度继续（54.5s→55.5s、仍 PLAYING）。
+    - **专辑未被改动**：保存后 `dumpsys media_session` metadata = `TEST_TITLE2, TEST_ARTIST2, 未完成`；数据库行 `-1|TEST_TITLE2|TEST_ARTIST2|未完成|playCount 7`（原 album=未完成）→ 数据库 SQL 与播放元数据都只改歌名/歌手 ✅。
+    - 还原：force-stop 后 `UPDATE media_track SET title='我不难过', artist='孙燕姿' WHERE id=-1`（不碰 album）→ 行恢复 `我不难过|孙燕姿|未完成|8`；重启 App 后播放页打开弹窗仍只有歌名/歌手两字段且回填 我不难过 / 孙燕姿（`m60_restored_dialog.png`）；`media_track`=1185、`playlist`=1、`playlist_song`=18 未变；测试点播使 playCount 6→8（正常播放行为）。最终暂停并返回根页（`m60_phone_final.png`）。
+  - 备份：`C:\Users\ADXYX\.dsh\备份\通用\xplayer-m60-tag-title-artist-only-20261227\`（改前 EditTagsDialog.kt、PlayerScreen.kt、PlayerViewModel.kt、LibraryScreen.kt、LibraryViewModel.kt、MediaRepository.kt、MediaTrackDao.kt、README.md、DESIGN.md）；交付 APK：`XPlayer-debug-20261227-m60.apk`。

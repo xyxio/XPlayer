@@ -17,7 +17,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 /**
- * 编辑歌曲标签弹窗：歌名（必填）/ 歌手 / 专辑。
+ * 编辑歌曲标签弹窗：**歌名（必填）+ 歌手**。
+ *
+ * M60 起只保留歌名、歌手两项，**不再编辑专辑**（保存时不改动数据库/播放元数据里的专辑字段，保持原值）。
  *
  * 两处入口共用同一套界面与校验（M59 起）：
  * - 歌单详情 ⋮ 菜单 →「编辑标签」（LibraryScreen，保存后写库、列表即时刷新）；
@@ -25,20 +27,17 @@ import androidx.compose.ui.unit.dp
  *
  * @param initialTitle 当前歌名（必填，为空时「保存」禁用）
  * @param initialArtist 当前歌手（可空）
- * @param initialAlbum 当前专辑（可空）
  * @param onConfirm 点「保存」回调（原始输入，调用方负责 trim 与写库）
  */
 @Composable
 fun EditTagsDialog(
     initialTitle: String,
     initialArtist: String?,
-    initialAlbum: String?,
     onDismiss: () -> Unit,
-    onConfirm: (title: String, artist: String?, album: String?) -> Unit,
+    onConfirm: (title: String, artist: String?) -> Unit,
 ) {
-    var title by remember(initialTitle, initialArtist, initialAlbum) { mutableStateOf(initialTitle) }
-    var artist by remember(initialTitle, initialArtist, initialAlbum) { mutableStateOf(initialArtist ?: "") }
-    var album by remember(initialTitle, initialArtist, initialAlbum) { mutableStateOf(initialAlbum ?: "") }
+    var title by remember(initialTitle, initialArtist) { mutableStateOf(initialTitle) }
+    var artist by remember(initialTitle, initialArtist) { mutableStateOf(initialArtist ?: "") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("编辑标签") },
@@ -59,19 +58,11 @@ fun EditTagsDialog(
                     label = { Text("歌手") },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = album,
-                    onValueChange = { album = it },
-                    singleLine = true,
-                    label = { Text("专辑") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
             }
         },
         confirmButton = {
             TextButton(
-                onClick = { onConfirm(title, artist, album) },
+                onClick = { onConfirm(title, artist) },
                 enabled = title.isNotBlank(),
             ) { Text("保存") }
         },

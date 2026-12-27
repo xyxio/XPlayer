@@ -173,9 +173,9 @@ class MediaRepository private constructor(private val context: Context) {
         scope.launch { runCatching { importer.backfillCovers() } }
     }
 
-    /** 编辑歌曲标签（标题/歌手/专辑） */
-    suspend fun updateTrackTags(id: Long, title: String, artist: String?, album: String?) =
-        dao.updateTags(id, title.trim(), artist?.trim()?.takeIf { it.isNotEmpty() }, album?.trim()?.takeIf { it.isNotEmpty() })
+    /** 编辑歌曲标签（标题/歌手；不改动专辑，M60） */
+    suspend fun updateTrackTags(id: Long, title: String, artist: String?) =
+        dao.updateTitleArtist(id, title.trim(), artist?.trim()?.takeIf { it.isNotEmpty() })
 
     /** 裁剪状态 */
     sealed interface TrimState {

@@ -134,9 +134,9 @@ class LibraryViewModel(
     val trimState: StateFlow<io.github.xyxio.xplayer.data.repo.MediaRepository.TrimState> = repo.trimState
     fun clearTrimState() = repo.clearTrimState()
 
-    /** 编辑歌曲标签（标题/歌手/专辑），列表即时刷新 */
-    fun updateTrackTags(id: Long, title: String, artist: String?, album: String?) {
-        viewModelScope.launch { repo.updateTrackTags(id, title, artist, album) }
+    /** 编辑歌曲标签（标题/歌手；不改动专辑，M60），列表即时刷新 */
+    fun updateTrackTags(id: Long, title: String, artist: String?) {
+        viewModelScope.launch { repo.updateTrackTags(id, title, artist) }
     }
 
     /** 裁剪歌曲段落（生成新条目，原歌保留） */

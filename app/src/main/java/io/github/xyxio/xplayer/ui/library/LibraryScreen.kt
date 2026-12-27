@@ -747,10 +747,9 @@ fun LibraryScreen(
         EditTagsDialog(
             initialTitle = track.title,
             initialArtist = track.artist,
-            initialAlbum = track.album,
             onDismiss = { editTagsTarget = null },
-            onConfirm = { title, artist, album ->
-                viewModel.updateTrackTags(track.id, title, artist, album)
+            onConfirm = { title, artist ->
+                viewModel.updateTrackTags(track.id, title, artist)
                 editTagsTarget = null
             },
         )

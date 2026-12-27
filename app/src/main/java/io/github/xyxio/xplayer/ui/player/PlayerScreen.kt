@@ -310,15 +310,14 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
         )
     }
 
-    // M59：播放页「编辑标签」弹窗（回填当前歌曲的歌名/歌手/专辑；保存 → 写库 + 刷新播放元数据）
+    // M59：播放页「编辑标签」弹窗（回填当前歌曲的歌名/歌手；M60 起不再编辑专辑；保存 → 写库 + 刷新播放元数据）
     if (showTagEditor && ui.hasMedia) {
         EditTagsDialog(
             initialTitle = ui.title,
             initialArtist = ui.artist.takeIf { it.isNotBlank() },
-            initialAlbum = ui.album.takeIf { it.isNotBlank() },
             onDismiss = { showTagEditor = false },
-            onConfirm = { title, artist, album ->
-                viewModel.updateCurrentPlayingTags(title, artist, album)
+            onConfirm = { title, artist ->
+                viewModel.updateCurrentPlayingTags(title, artist)
                 showTagEditor = false
             },
         )
