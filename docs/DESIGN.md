@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1~M55 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮、M31 视频显示设置、M32 视频行更多菜单+移出确认、M33 返回音乐侧逻辑修正、M34 横竖屏切换、M35 对称导航+文件夹添加、M36 自动横竖屏+状态栏避让+空态精简、M37 视频控制栏单行透明重做、M38 视频播放页返回键修复、M39 导入按名称排序+拖拽落位重做、M40 批量多选操作、M41 视频标题取真实文件名、M42 AI 字幕引擎改进、M43 歌词文件夹与音乐设置抽屉+UI 微调、M44 左侧滑出抽屉重做、M45 精简（只认 .lrc、去提示文字）、M46 抽屉单页化、M47 拉出触发范围放宽到全页右滑、M48 抽屉设置页极简化、M49 去头部色块横幅、M50 去数量+移除确认弹窗、M51 遮罩左滑关闭、M52 拖拽双向对称+去遮罩水波纹、M53 修复全页手势拦截点击+真机补充我的华语歌词、M54 抽屉去音乐大标题+两级分隔线、M55 抽屉去头部只留滑动开合 均装机验证）· 最后更新 2026-12-26
+> 状态：M1~M56 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮、M31 视频显示设置、M32 视频行更多菜单+移出确认、M33 返回音乐侧逻辑修正、M34 横竖屏切换、M35 对称导航+文件夹添加、M36 自动横竖屏+状态栏避让+空态精简、M37 视频控制栏单行透明重做、M38 视频播放页返回键修复、M39 导入按名称排序+拖拽落位重做、M40 批量多选操作、M41 视频标题取真实文件名、M42 AI 字幕引擎改进、M43 歌词文件夹与音乐设置抽屉+UI 微调、M44 左侧滑出抽屉重做、M45 精简（只认 .lrc、去提示文字）、M46 抽屉单页化、M47 拉出触发范围放宽到全页右滑、M48 抽屉设置页极简化、M49 去头部色块横幅、M50 去数量+移除确认弹窗、M51 遮罩左滑关闭、M52 拖拽双向对称+去遮罩水波纹、M53 修复全页手势拦截点击+真机补充我的华语歌词、M54 抽屉去音乐大标题+两级分隔线、M55 抽屉去头部只留滑动开合、M56 图标列对齐+迷你条四键+右缘收紧 均装机验证）· 最后更新 2026-12-27
 
 ## 1. 目标与边界
 
@@ -382,3 +382,18 @@ MediaTrack.coverPath  String?  // 内嵌封面缓存绝对路径（filesDir/cove
     - 真实机最终停在抽屉展开的新界面（`m55_phone_final.png`）。
   - MuMu #1 回归（M55 装机）：右侧遮罩左滑 `1700 700→1300 700` 关闭（截图与根页 md5 相同）✅；遮罩轻点前后截图 md5 相同（不关闭）✅；关闭后点「新建歌单」FAB 正常弹出弹窗（`m55_mumu_fab_dialog.png`）✅；抽屉为无头部新样式（`m55_mumu_drawer.png`）✅；歌单/曲目基线未变。
   - 备份：`C:\Users\ADXYX\.dsh\备份\通用\xplayer-m55-swipe-only-drawer-20261226\`（改前 `LibraryScreen.kt`、README.md、DESIGN.md）；交付 APK：`XPlayer-debug-20261226-m55.apk`。
+- **M56 图标列对齐 + 迷你播放条新增「循环方式 / 上一首」+ 右侧按钮边距收紧**：
+  - 用户反馈（3 张截图）：① 歌单详情的 icon 纵向对齐（截图里顶栏「✓≡、⚌」与下方行尾「🗑、≡」没上下对成列）；② 底部迷你播放条再加两个按钮：「循环方式」「上一首」；③ 根页右侧的 ≡、⋮、新建歌单 FAB、迷你条播放/下一首这几枚按钮右边距太大，收紧一点。
+  - 实现（`LibraryScreen.kt`、`MiniPlayerBar.kt`、`PlaybackUi/PlayerViewModel` 无需改动）：
+    - 顶栏图标列对齐：`PlaylistDetailTab` 与 `VideoPlaylistDetailTab` 顶栏 Row 的 `end` padding 8dp→4dp（与行尾 `TrackRow` end padding 4dp 一致）；把「多选 Checklist」「显示设置 Tune」两个 IconButton 换成 `Row(Modifier.width(88.dp), CenterVertically)` 图标组：Checklist 仍用默认 48dp IconButton（占 48dp 槽位，与行尾 `TrailingIcons` 里 48dp 的 🗑/⋮ 同列）；Tune 改为 40dp 圆形可点 `Box`（占 40dp 槽位，与行尾 40dp `DragHandle` 同列）；列表为空不显示 Checklist 时用 `Spacer(48.dp)` 占位，保证 Tune 仍与下方 ≡ 同列。`TrailingIcons(88dp=48+40)` 与 `TrackRow` 未改。
+    - 迷你条（`MiniPlayerBar.kt` 重写右侧控制区，M56 起 4 键）：从左到右 `循环方式` → `上一首` → 44dp 圆形描边 `播放/暂停` → `下一首`。循环方式图标/高亮与播放页一致：顺序=`Repeat` + 次要灰 #9FB3C8，随机=`Shuffle` + primary #7CC4FF，单曲循环=`RepeatOne` + primary。函数新增 `playMode: PlayMode`、`onCycleMode`、`onPrev` 参数；`LibraryScreen` 用 `playerVm?.playMode?.collectAsState() ?: remember { mutableStateOf(PlayMode.SEQUENTIAL) }` 取 `miniPlayMode`，回调 `playerVm.cyclePlayMode()` / `playerVm.prev()`。按钮改用紧凑自绘 `MiniIconButton(onClick, size=36.dp)`（圆角 clip + clickable + 居中图标），避免 M3 IconButton 48dp 最小占位 ×4 把歌名挤没；Row padding 改 `start=12dp, end=4dp, vertical=8dp`；封面仍 56dp，歌名/歌手列 weight(1f)。
+    - 右缘统一收紧到 4dp：① `PlaylistListTab`、`VideoPlaylistListTab` 的 ListItem `trailingContent` Row 加 `Modifier.offset(x = 12.dp)`（ListItem 默认 end padding 16dp → 有效 4dp）；② Scaffold `floatingActionButton` 各分支（新建歌单 / 添加歌曲 / 新建播放单+最近播放 / 添加视频）全部加 `Modifier.offset(x = 12.dp)`（16dp → 4dp）；③ 迷你条 `end` padding 16dp→4dp。
+  - 实测（真机 iQOO V2352GA，1260×2800，density 560；手机库现有用户歌单「华语」18 首、media_track 1185 条）：
+    - 装机：`adb install -r` 本次触发 vivo「超级守护」外部来源安装拦截（`com.android.packageinstaller/PackageInterceptActivity`，提示「此应用未经vivo人工亲测…您可授权本次安装」），点弹窗内嵌「授权本次安装」后 Success（`lastUpdateTime=2026-12-27 17:30:05`），数据保留。
+    - 图标对齐（顶栏 vs 行尾图标中心 x）：改前 Checklist 979.5 / Tune 1147.5，行尾 🗑 1021.5 / ≡ 1175.5（错位 42px、28px）；改后 Checklist **1021.5**、Tune **1175.5**，与 🗑 1021.5、≡ 1175.5 **完全同列（0px 偏差）**；垂直中线：顶栏图标 425~426.5、文字「18 首」426~426.5、行尾图标 640.5，行内一致（`m56_phone_detail.png`）。
+    - 根页右缘：≡ 中心 x=1007.5（旧 966，+41.5px）、⋮ 中心 x=1161.5（旧 1119.5，+42px）；「新建歌单」FAB 右缘 x=1245 → 距屏右 15px≈4dp（旧 56px/16dp）；根页最终截图 `m56_phone_final_root.png`。
+    - 迷你条四键（`m56_phone_minibar.png` 及放大 crop）：循环 769.5｜上一首 895.5｜播放圆 1042.5｜下一首 1182.5（中心 x）；下一首图标右缘 1207 → 距屏右 52px≈15dp（旧 124px/35dp）；歌名「我不难过」/「孙燕姿」完整显示不截断；播放/暂停圆仍 44dp。
+    - 循环方式连点 3 次（取循环图标区主色）：顺序=灰 (159,179,200) `Repeat` → 随机=(124,196,255) `Shuffle` → 单曲循环=(124,196,255) `RepeatOne` → 再点回 `Repeat` 灰 ✅（`m56_loop_modes_zoom.png`），验证后已回到顺序播放。
+    - 上一首/下一首（`m56_prevnext_compare.png`）：我不难过 →（下一首）爱我还是他·陶喆 →（下一首）背叛·曹格 →（上一首）爱我还是他 ✅；播放中暂停图标、暂停后播放图标正常。测试结束已暂停并返回根页（minibar 保留，显示播放键）。测试播放使《我不难过》播放次数 +1（正常播放行为），未改动歌单/曲库。
+    - MuMu #1（1920×1080）：根页 ≡ 1793.5 / ⋮ 1870.5、FAB 右缘 1912（距 7px）；音乐详情与视频详情顶栏图标均与行尾完全同列（Checklist 1800.5=🗑/⋮、Tune 1877.5=≡）；视频根页两行 ≡/⋮ 与两个 FAB 同样收紧；点 FAB 仍正常弹出「新建歌单 / 添加视频」等弹窗（offset 后点击区域同步）；迷你条 4 键显示正常（`m56_mumu_minibar.png`、`m56_mumu_video_detail.png`）。
+  - 备份：`C:\Users\ADXYX\.dsh\备份\通用\xplayer-m56-icon-align-minibar-margins-20261227\`（改前 LibraryScreen.kt、MiniPlayerBar.kt、README.md、DESIGN.md）；交付 APK：`XPlayer-debug-20261227-m56.apk`。

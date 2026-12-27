@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -107,6 +108,7 @@ import io.github.xyxio.xplayer.data.prefs.LyricFolderSettings
 import io.github.xyxio.xplayer.data.prefs.VideoDisplaySettings
 import io.github.xyxio.xplayer.data.repo.MediaRepository
 import io.github.xyxio.xplayer.domain.MediaKind
+import io.github.xyxio.xplayer.playback.PlayMode
 import io.github.xyxio.xplayer.playback.PlaybackUi
 import io.github.xyxio.xplayer.playback.PlayerViewModel
 import io.github.xyxio.xplayer.ui.formatDuration
@@ -147,6 +149,8 @@ fun LibraryScreen(
     // 迷你播放条状态：当前播放（音频）与封面
     val nowPlaying by (playerVm?.ui?.collectAsState() ?: remember { androidx.compose.runtime.mutableStateOf(PlaybackUi()) })
     val miniCoverPath by (playerVm?.coverPath?.collectAsState() ?: remember { androidx.compose.runtime.mutableStateOf<String?>(null) })
+    // 迷你播放条的播放模式（顺序/随机/单曲循环）：与播放页同一份状态（M56 迷你条新增循环方式按钮）
+    val miniPlayMode by (playerVm?.playMode?.collectAsState() ?: remember { androidx.compose.runtime.mutableStateOf(PlayMode.SEQUENTIAL) })
     // 歌曲行点击：若点的正是当前正在播放的歌曲 → 进入歌曲详情页；否则在底部迷你播放条开始播放
     val audioPlay: (List<MediaTrack>, Int) -> Unit = { tracks, index ->
         val t = tracks.getOrNull(index)
@@ -366,7 +370,10 @@ fun LibraryScreen(
                 MiniPlayerBar(
                     ui = nowPlaying,
                     coverPath = miniCoverPath,
+                    playMode = miniPlayMode,
                     onOpenDetail = onOpenPlayer,
+                    onCycleMode = { playerVm.cyclePlayMode() },
+                    onPrev = { playerVm.prev() },
                     onTogglePlay = { playerVm.playPause() },
                     onNext = { playerVm.next() },
                 )
@@ -377,16 +384,19 @@ fun LibraryScreen(
             when {
                 isAudio && selectedPlaylist == null -> ExtendedFloatingActionButton(
                     onClick = { showCreatePlaylist = true },
+                    // M56：右移 12dp，右缘距屏幕 4dp（原 16dp 太靠里；与行尾图标/迷你条右缘统一）
+                    modifier = Modifier.offset(x = 12.dp),
                     icon = { Icon(Icons.Default.Add, contentDescription = null) },
                     text = { Text("新建歌单") },
                 )
                 // 歌单详情内：添加歌曲（弹窗选择：选文件 或 选文件夹——文件夹内音频+视频一起添加）
                 inPlaylistDetail -> ExtendedFloatingActionButton(
                     onClick = { showAddMediaDialog = true },
+                    modifier = Modifier.offset(x = 12.dp),
                     icon = { Icon(Icons.Default.Add, contentDescription = null) },
                     text = { Text("添加歌曲") },
                 )
-                inVideoRoot -> Column(horizontalAlignment = Alignment.End) {
+                inVideoRoot -> Column(horizontalAlignment = Alignment.End, modifier = Modifier.offset(x = 12.dp)) {
                     // MX 式：右下角「最近播放」直达按钮
                     FloatingActionButton(
                         onClick = { viewModel.openRecentVideos() },
@@ -405,6 +415,7 @@ fun LibraryScreen(
                 // 播放单详情内：添加视频（弹窗选择：选文件 或 选文件夹——文件夹内视频+音频一起添加）
                 inVideoDetail -> ExtendedFloatingActionButton(
                     onClick = { showAddMediaDialog = true },
+                    modifier = Modifier.offset(x = 12.dp),
                     icon = { Icon(Icons.Default.Add, contentDescription = null) },
                     text = { Text("添加视频") },
                 )
@@ -1151,7 +1162,8 @@ private fun PlaylistListTab(
                     headlineContent = { Text(pl.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     supportingContent = { Text("${pl.count} 首歌曲") },
                     trailingContent = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        // M56：右移 12dp —— ListItem 默认右内边距 16dp 显得太靠里，收紧到 4dp，与下方 FAB / 迷你条右缘一致
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.offset(x = 12.dp)) {
                             DragHandle(
                                 onDragStart = { reorder.onDragStart(i) },
                                 onDrag = { dy -> reorder.onDrag(dy) },
@@ -1208,7 +1220,8 @@ private fun PlaylistDetailTab(
     val allSelected = songs.isNotEmpty() && selectedTracks.size == songs.size
     Column(Modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 4.dp),
+            // M56：右内边距 8 -> 4dp，行尾图标组与下方每行 TrailingIcons 的右缘（4dp）对齐
+            Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (selectionMode) {
@@ -1244,23 +1257,33 @@ private fun PlaylistDetailTab(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                // 多选入口（列表非空时显示；也可长按任意歌曲行进入并选中该行）
-                if (songs.isNotEmpty()) {
-                    IconButton(onClick = { onEnterSelection(null) }) {
+                // 行尾图标组（M56）：固定 88dp 宽，与下方每行 TrailingIcons 同宽同列——
+                // 「多选」占 48dp 槽位、与行尾 🗑（移出歌单）同一竖线；「显示设置」占 40dp 槽位、与行尾 ≡（拖拽手柄）同一竖线
+                Row(Modifier.width(88.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (songs.isNotEmpty()) {
+                        // 多选入口（列表非空时显示；也可长按任意歌曲行进入并选中该行）
+                        IconButton(onClick = { onEnterSelection(null) }) {
+                            Icon(
+                                Icons.Default.Checklist,
+                                contentDescription = "多选",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        // 无歌曲时不显示多选，但保留 48dp 槽位让显示设置仍与下方 ≡ 同列
+                        Spacer(Modifier.width(48.dp))
+                    }
+                    // 歌曲显示设置入口：40dp 槽位居中 Tune 图标（与拖拽手柄同列；视频播放单详情同款、位置对称）
+                    Box(
+                        modifier = Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onOpenDisplaySettings),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Icon(
-                            Icons.Default.Checklist,
-                            contentDescription = "多选",
+                            Icons.Default.Tune,
+                            contentDescription = "歌曲显示设置",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                }
-                // 歌曲显示设置入口（与视频播放单详情同款 Tune 图标，位置对称）
-                IconButton(onClick = onOpenDisplaySettings) {
-                    Icon(
-                        Icons.Default.Tune,
-                        contentDescription = "歌曲显示设置",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
         }
@@ -1808,7 +1831,8 @@ private fun VideoPlaylistListTab(
                     headlineContent = { Text(pl.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     supportingContent = { Text("${pl.count} 个视频") },
                     trailingContent = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        // M56：右移 12dp —— ListItem 默认右内边距 16dp 显得太靠里，收紧到 4dp，与下方 FAB / 迷你条右缘一致
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.offset(x = 12.dp)) {
                             DragHandle(
                                 onDragStart = { reorder.onDragStart(i) },
                                 onDrag = { dy -> reorder.onDrag(dy) },
@@ -1865,7 +1889,8 @@ private fun VideoPlaylistDetailTab(
     val allSelected = videos.isNotEmpty() && selectedTracks.size == videos.size
     Column(Modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 4.dp),
+            // M56：右内边距 8 -> 4dp，行尾图标组与下方每行 TrailingIcons 的右缘（4dp）对齐
+            Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (selectionMode) {
@@ -1901,23 +1926,31 @@ private fun VideoPlaylistDetailTab(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                // 多选入口（列表非空时显示；也可长按任意视频行进入并选中该行）
-                if (videos.isNotEmpty()) {
-                    IconButton(onClick = { onEnterSelection(null) }) {
+                // 行尾图标组（M56）：固定 88dp 宽，与下方每行 TrailingIcons（⋮ 48dp + ≡ 40dp）同宽同列
+                Row(Modifier.width(88.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (videos.isNotEmpty()) {
+                        // 多选入口（列表非空时显示；也可长按任意视频行进入并选中该行）
+                        IconButton(onClick = { onEnterSelection(null) }) {
+                            Icon(
+                                Icons.Default.Checklist,
+                                contentDescription = "多选",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        Spacer(Modifier.width(48.dp))
+                    }
+                    // 视频显示设置入口：40dp 槽位居中 Tune 图标（与行尾 ≡ 同列）
+                    Box(
+                        modifier = Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onOpenDisplaySettings),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Icon(
-                            Icons.Default.Checklist,
-                            contentDescription = "多选",
+                            Icons.Default.Tune,
+                            contentDescription = "视频显示设置",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                }
-                // 视频显示设置入口（与歌曲显示设置同款 Tune 图标）
-                IconButton(onClick = onOpenDisplaySettings) {
-                    Icon(
-                        Icons.Default.Tune,
-                        contentDescription = "视频显示设置",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
         }
