@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1~M56 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮、M31 视频显示设置、M32 视频行更多菜单+移出确认、M33 返回音乐侧逻辑修正、M34 横竖屏切换、M35 对称导航+文件夹添加、M36 自动横竖屏+状态栏避让+空态精简、M37 视频控制栏单行透明重做、M38 视频播放页返回键修复、M39 导入按名称排序+拖拽落位重做、M40 批量多选操作、M41 视频标题取真实文件名、M42 AI 字幕引擎改进、M43 歌词文件夹与音乐设置抽屉+UI 微调、M44 左侧滑出抽屉重做、M45 精简（只认 .lrc、去提示文字）、M46 抽屉单页化、M47 拉出触发范围放宽到全页右滑、M48 抽屉设置页极简化、M49 去头部色块横幅、M50 去数量+移除确认弹窗、M51 遮罩左滑关闭、M52 拖拽双向对称+去遮罩水波纹、M53 修复全页手势拦截点击+真机补充我的华语歌词、M54 抽屉去音乐大标题+两级分隔线、M55 抽屉去头部只留滑动开合、M56 图标列对齐+迷你条四键+右缘收紧 均装机验证）· 最后更新 2026-12-27
+> 状态：M1~M57 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮、M31 视频显示设置、M32 视频行更多菜单+移出确认、M33 返回音乐侧逻辑修正、M34 横竖屏切换、M35 对称导航+文件夹添加、M36 自动横竖屏+状态栏避让+空态精简、M37 视频控制栏单行透明重做、M38 视频播放页返回键修复、M39 导入按名称排序+拖拽落位重做、M40 批量多选操作、M41 视频标题取真实文件名、M42 AI 字幕引擎改进、M43 歌词文件夹与音乐设置抽屉+UI 微调、M44 左侧滑出抽屉重做、M45 精简（只认 .lrc、去提示文字）、M46 抽屉单页化、M47 拉出触发范围放宽到全页右滑、M48 抽屉设置页极简化、M49 去头部色块横幅、M50 去数量+移除确认弹窗、M51 遮罩左滑关闭、M52 拖拽双向对称+去遮罩水波纹、M53 修复全页手势拦截点击+真机补充我的华语歌词、M54 抽屉去音乐大标题+两级分隔线、M55 抽屉去头部只留滑动开合、M56 图标列对齐+迷你条四键+右缘收紧、M57 通知栏媒体控件加「循环方式」按钮 均装机验证）· 最后更新 2026-12-27
 
 ## 1. 目标与边界
 
@@ -397,3 +397,24 @@ MediaTrack.coverPath  String?  // 内嵌封面缓存绝对路径（filesDir/cove
     - 上一首/下一首（`m56_prevnext_compare.png`）：我不难过 →（下一首）爱我还是他·陶喆 →（下一首）背叛·曹格 →（上一首）爱我还是他 ✅；播放中暂停图标、暂停后播放图标正常。测试结束已暂停并返回根页（minibar 保留，显示播放键）。测试播放使《我不难过》播放次数 +1（正常播放行为），未改动歌单/曲库。
     - MuMu #1（1920×1080）：根页 ≡ 1793.5 / ⋮ 1870.5、FAB 右缘 1912（距 7px）；音乐详情与视频详情顶栏图标均与行尾完全同列（Checklist 1800.5=🗑/⋮、Tune 1877.5=≡）；视频根页两行 ≡/⋮ 与两个 FAB 同样收紧；点 FAB 仍正常弹出「新建歌单 / 添加视频」等弹窗（offset 后点击区域同步）；迷你条 4 键显示正常（`m56_mumu_minibar.png`、`m56_mumu_video_detail.png`）。
   - 备份：`C:\Users\ADXYX\.dsh\备份\通用\xplayer-m56-icon-align-minibar-margins-20261227\`（改前 LibraryScreen.kt、MiniPlayerBar.kt、README.md、DESIGN.md）；交付 APK：`XPlayer-debug-20261227-m56.apk`。
+- **M57 通知栏 / 通知中心媒体控件新增「循环方式」按钮（MediaSession customLayout + 自定义命令）**：
+  - 用户需求（附通知中心媒体卡片截图，卡片里只有 上一首｜播放/暂停｜下一首）：在通知栏媒体控件的控制行加一个「循环方式」按钮（截图上用红字标注在「下一首」右侧）。
+  - 现状与方案：应用播放走 `XPlayerService : MediaSessionService` + `MediaSession`（ExoPlayer）；通知栏/通知中心的媒体卡片由系统根据 MediaSession 的媒体按钮生成。Media3 1.9.0 的 `MediaSession.Builder.setCustomLayout(List<CommandButton>)` 可声明自定义按钮：`CommandButton` 的默认槽位是 overflow(6)，`DefaultMediaNotificationProvider.getMediaButtons()` 会把它追加在默认的 上一首/播放暂停/下一首 之后（反编译 media3-session 1.9.0 核对过 `getMediaButtons` / `getCustomLayoutFromMediaButtonPreferences` 逻辑）；点击动作通过自定义 `SessionCommand` 回到 `MediaSession.Callback.onCustomCommand`。
+  - 实现：
+    - `PlayerViewModel.kt`：把播放模式循环逻辑抽成顶层扩展 `fun Player.cyclePlayMode()`（顺序 → 随机 → 单曲循环 → 顺序，原样搬移）；`PlayerViewModel.cyclePlayMode() = withController { it.cyclePlayMode() }` 保持播放页/迷你条行为不变，XPlayerService 复用同一函数。
+    - `XPlayerService.kt`：
+      · 新增 `cycleModeCommand = SessionCommand("io.github.xyxio.xplayer.CYCLE_PLAY_MODE", Bundle.EMPTY)`；
+      · `MediaSession.Callback.onConnect`：在 `ConnectionResult.DEFAULT_SESSION_COMMANDS` 基础上 `add(cycleModeCommand)` 开放给所有控制器（含系统媒体控件/通知控制器），并通过 `AcceptedResultBuilder.setCustomLayout(listOf(buildCycleModeButton()))` 下发按钮；
+      · `MediaSession.Builder(...).setCallback(sessionCallback).setCustomLayout(listOf(buildCycleModeButton()))`；
+      · `onCustomCommand`：`customAction == CYCLE_PLAY_MODE` → `player?.cyclePlayMode()`，返回 `SessionResult(RESULT_SUCCESS)`；
+      · `buildCycleModeButton()`：按当前播放器状态取图标/名称 —— 随机=`ICON_SHUFFLE_ON`/"随机播放"、单曲循环=`ICON_REPEAT_ONE`/"单曲循环"、顺序=`ICON_REPEAT_ALL`/"顺序播放"；`CommandButton.Builder(icon).setDisplayName(label).setSessionCommand(cycleModeCommand).build()`；
+      · 监听 `Player.Listener.onShuffleModeEnabledChanged / onRepeatModeChanged` → `refreshCycleModeButton()`（`session.setCustomLayout(listOf(...))`），无论模式是从通知栏、播放页还是迷你条切换，通知按钮图标都即时刷新；`onDestroy` 移除 listener。
+      · 未改通知渠道/图标/其他命令；标准 上一首/播放暂停/下一首 仍由系统按播放器命令生成。
+  - 真机实测（iQOO V2352GA，Android 16 / OriginOS，1260×2800，density 560）：
+    - 装机 `adb install -r`：再次触发 vivo「超级守护」外部来源安装拦截，自动点弹窗内嵌「授权本次安装」后 `Success`；启动 → 进「华语」歌单 → 点播《我不难过》→ 播放中通知正常出现。
+    - `adb shell cmd statusbar expand-notifications` 展开通知中心截图（`m57_phone_notif_center.png`）：媒体卡片《我不难过 / 孙燕姿》控制行出现 **4 个按钮** —— 上一首、暂停、下一首、**循环方式**（在「下一首」右侧，正是红字标注位置）；无障碍节点：`跳转到上一项 [105,783][189,867]`、`暂停 [346,783][430,867]`、`跳转到下一项 [587,783][671,867]`、**`顺序播放 [828,783][912,867]`**（自定义按钮带 displayName 描述）。
+    - 点 `(870,825)` 连点 3 次 → uiautomator 读取第 4 个按钮描述依次为 **顺序播放 → 随机播放 → 单曲循环 → 顺序播放**；截图放大（`m57_notif_3modes.png`）确认图标依次为 循环双箭头（Repeat）→ 交叉箭头（Shuffle）→ 带 1 的循环箭头（RepeatOne）✅（系统通知图标固定白色 (200,198,199)，靠图形区分）。
+    - 与 App 内状态同步：通知栏点 1 次（随机播放）→ 返回 App 截图（`m57_sync_shuffle_app.png`）：迷你条循环图标变浅蓝 Shuffle（取色 (124,196,255)）；再点 → 单曲循环：迷你条变浅蓝 RepeatOne（同色，1087 明亮像素与之前单曲循环一致）；再点 → 顺序播放：迷你条回灰 Repeat（(159,179,200)）✅。暂停态通知卡片同样显示 4 个按钮（`m57_notif_paused.png`：播放三角 + 顺序播放）。
+    - App 内迷你条循环按钮本身回归（抽共用函数后）：点一下 → 蓝 Shuffle；再点两下 → 回灰 Repeat ✅。MuMu #1（1920×1080）装 M57 后点播 MyFav 歌曲：4 键迷你条正常、无 FATAL（桌面模拟器无手机通知中心媒体卡片，本功能以真机验证为准）。
+    - 测试结束：模式恢复 顺序播放、已暂停、应用停在根页（通知中心收起）；测试点播《我不难过》使该曲播放次数 +1（正常播放行为），未改歌单/曲库数据。
+  - 备份：`C:\Users\ADXYX\.dsh\备份\通用\xplayer-m57-notification-cycle-20261227\`（改前 XPlayerService.kt、PlayerViewModel.kt、README.md、DESIGN.md）；交付 APK：`XPlayer-debug-20261227-m57.apk`。

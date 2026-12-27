@@ -309,27 +309,9 @@ class PlayerViewModel(private val context: Context, private val repo: MediaRepos
     /**
      * 播放模式单按钮循环（仿常见播放器）：
      * 顺序播放（shuffle=off, repeat=ALL）→ 随机播放（shuffle=on, repeat=ALL）→ 单曲循环（shuffle=off, repeat=ONE）→ 顺序
+     * 具体逻辑在文件底部的 [Player.cyclePlayMode]，与通知栏「循环方式」按钮（XPlayerService）共用。
      */
-    fun cyclePlayMode() = withController {
-        val shuffleOn = it.shuffleModeEnabled
-        val repeat = it.repeatMode
-        when {
-            // 当前：随机 → 单曲循环
-            shuffleOn -> {
-                it.shuffleModeEnabled = false
-                it.repeatMode = Player.REPEAT_MODE_ONE
-            }
-            // 当前：单曲循环 → 顺序播放
-            repeat == Player.REPEAT_MODE_ONE -> {
-                it.repeatMode = Player.REPEAT_MODE_ALL
-            }
-            // 当前：顺序 → 随机
-            else -> {
-                it.shuffleModeEnabled = true
-                it.repeatMode = Player.REPEAT_MODE_ALL
-            }
-        }
-    }
+    fun cyclePlayMode() = withController { it.cyclePlayMode() }
 
     /** 当前播放模式枚举（UI 展示用） */
     val playMode: StateFlow<PlayMode> = ui.map { p ->
@@ -365,4 +347,32 @@ enum class PlayMode(val label: String) {
     SEQUENTIAL("顺序播放"),
     SHUFFLE("随机播放"),
     REPEAT_ONE("单曲循环"),
+}
+
+/**
+ * 播放模式单按钮循环（仿常见播放器）：
+ * 顺序播放（shuffle=off, repeat=ALL）→ 随机播放（shuffle=on, repeat=ALL）→ 单曲循环（shuffle=off, repeat=ONE）→ 顺序。
+ *
+ * 供播放页/迷你条（经 [PlayerViewModel.cyclePlayMode]）与通知栏「循环方式」按钮（XPlayerService）共用，
+ * 三者操作的是同一份 ExoPlayer 播放状态，任意一处切换后其余位置（含通知按钮图标）即时同步。
+ */
+fun Player.cyclePlayMode() {
+    val shuffleOn = shuffleModeEnabled
+    val repeat = repeatMode
+    when {
+        // 当前：随机 → 单曲循环
+        shuffleOn -> {
+            shuffleModeEnabled = false
+            repeatMode = Player.REPEAT_MODE_ONE
+        }
+        // 当前：单曲循环 → 顺序播放
+        repeat == Player.REPEAT_MODE_ONE -> {
+            repeatMode = Player.REPEAT_MODE_ALL
+        }
+        // 当前：顺序 → 随机
+        else -> {
+            shuffleModeEnabled = true
+            repeatMode = Player.REPEAT_MODE_ALL
+        }
+    }
 }
