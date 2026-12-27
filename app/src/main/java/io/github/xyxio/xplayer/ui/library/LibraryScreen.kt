@@ -111,6 +111,7 @@ import io.github.xyxio.xplayer.domain.MediaKind
 import io.github.xyxio.xplayer.playback.PlayMode
 import io.github.xyxio.xplayer.playback.PlaybackUi
 import io.github.xyxio.xplayer.playback.PlayerViewModel
+import io.github.xyxio.xplayer.ui.EditTagsDialog
 import io.github.xyxio.xplayer.ui.formatDuration
 import io.github.xyxio.xplayer.ui.formatLabel
 import coil3.compose.AsyncImage
@@ -744,7 +745,9 @@ fun LibraryScreen(
 
     editTagsTarget?.let { track ->
         EditTagsDialog(
-            track = track,
+            initialTitle = track.title,
+            initialArtist = track.artist,
+            initialAlbum = track.album,
             onDismiss = { editTagsTarget = null },
             onConfirm = { title, artist, album ->
                 viewModel.updateTrackTags(track.id, title, artist, album)
@@ -1484,56 +1487,6 @@ private fun DisplayToggleRow(
         }
         Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
     }
-}
-
-/** 编辑歌曲标签：标题（必填）/ 歌手 / 专辑，保存到数据库（列表即时刷新） */
-@Composable
-private fun EditTagsDialog(
-    track: MediaTrack,
-    onDismiss: () -> Unit,
-    onConfirm: (title: String, artist: String?, album: String?) -> Unit,
-) {
-    var title by remember { mutableStateOf(track.title) }
-    var artist by remember { mutableStateOf(track.artist ?: "") }
-    var album by remember { mutableStateOf(track.album ?: "") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("编辑标签") },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    singleLine = true,
-                    label = { Text("歌名") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = artist,
-                    onValueChange = { artist = it },
-                    singleLine = true,
-                    label = { Text("歌手") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = album,
-                    onValueChange = { album = it },
-                    singleLine = true,
-                    label = { Text("专辑") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onConfirm(title, artist, album) },
-                enabled = title.isNotBlank(),
-            ) { Text("保存") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
 }
 
 /**

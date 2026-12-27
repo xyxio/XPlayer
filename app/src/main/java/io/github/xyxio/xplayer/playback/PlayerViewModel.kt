@@ -42,6 +42,8 @@ data class PlaybackUi(
     val isPlaying: Boolean = false,
     val title: String = "",
     val artist: String = "",
+    /** 专辑（M59：播放页「编辑标签」回填用） */
+    val album: String = "",
     val durationMs: Long = 0,
     val positionMs: Long = 0,
     val currentIndex: Int = -1,
@@ -209,6 +211,7 @@ class PlayerViewModel(private val context: Context, private val repo: MediaRepos
                 isPlaying = p.isPlaying,
                 title = md?.title?.toString() ?: "",
                 artist = md?.artist?.toString() ?: "",
+                album = md?.albumTitle?.toString() ?: "",
                 durationMs = if (p.duration > 0) p.duration else 0,
                 positionMs = p.currentPosition.coerceAtLeast(0),
                 currentIndex = p.currentMediaItemIndex,
@@ -312,6 +315,61 @@ class PlayerViewModel(private val context: Context, private val repo: MediaRepos
      * 具体逻辑在文件底部的 [Player.cyclePlayMode]，与通知栏「循环方式」按钮（XPlayerService）共用。
      */
     fun cyclePlayMode() = withController { it.cyclePlayMode() }
+
+    // ---------- 歌曲标签编辑（M59：播放页右下角「编辑标签」按钮） ----------
+    /**
+     * 编辑「当前正在播放」歌曲的标签（歌名必填，歌手 / 专辑可空）。
+     * 1) 写入数据库 → 歌单详情 / 列表通过 Room Flow 即时刷新（与歌单 ⋮ 菜单里的「编辑标签」同一套数据）；
+     * 2) 同步重建当前播放队列里这首歌的 MediaMetadata（保留曲目位置、播放/暂停状态与倍速）→
+     *    播放页上的歌名/歌手、迷你播放条、通知栏/锁屏媒体卡片的标题立即跟着变，不用切歌或重进。
+     */
+    fun updateCurrentPlayingTags(title: String, artist: String?, album: String?) {
+        val t = title.trim()
+        if (t.isEmpty()) return
+        val current = ui.value
+        if (!current.hasMedia) return
+        val a = artist?.trim()?.takeIf { it.isNotEmpty() }
+        val al = album?.trim()?.takeIf { it.isNotEmpty() }
+        val trackId = current.currentTrackId
+        viewModelScope.launch {
+            repo.updateTrackTags(trackId, t, a, al)
+            refreshPlayingMetadata(trackId, t, a, al)
+            Toast.makeText(context, "标签已保存", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /**
+     * 把新标签写进播放器当前队列里对应曲目的 MediaMetadata。
+     * 做法：取出队列全部 MediaItem，仅替换当前曲目的 metadata，再 setMediaItems(新列表, 当前 index, 当前播放位置) + prepare，
+     * 并恢复播放/暂停状态（playWhenReady）与倍速。同一个本地文件重新起播很快，进度不跳。
+     */
+    private fun refreshPlayingMetadata(trackId: Long, title: String, artist: String?, album: String?) {
+        withController { c ->
+            val count = c.mediaItemCount
+            val index = c.currentMediaItemIndex
+            if (count <= 0 || index !in 0 until count) return@withController
+            val items = (0 until count).map { i ->
+                val item = c.getMediaItemAt(i)
+                if (i == index && item.mediaId.toLongOrNull() == trackId) {
+                    val md = item.mediaMetadata.buildUpon()
+                        .setTitle(title)
+                        .setArtist(artist)
+                        .setAlbumTitle(album)
+                        .build()
+                    item.buildUpon().setMediaMetadata(md).build()
+                } else {
+                    item
+                }
+            }
+            val position = c.currentPosition.coerceAtLeast(0L)
+            val playWhenReady = c.playWhenReady
+            c.setMediaItems(items, index, position)
+            c.prepare()
+            c.playWhenReady = playWhenReady
+            // 重建队列后重新应用倍速（与 playQueue 中的处理一致）
+            runCatching { c.setPlaybackParameters(PlaybackParameters(_speed.value, 1.0f)) }
+        }
+    }
 
     /** 当前播放模式枚举（UI 展示用） */
     val playMode: StateFlow<PlayMode> = ui.map { p ->

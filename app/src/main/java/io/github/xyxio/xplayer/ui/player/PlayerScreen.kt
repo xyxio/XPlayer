@@ -20,8 +20,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lyrics
-import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
@@ -62,6 +62,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.xyxio.xplayer.playback.PlayerViewModel
 import io.github.xyxio.xplayer.playback.PlayMode
 import io.github.xyxio.xplayer.playback.TimerUi
+import io.github.xyxio.xplayer.ui.EditTagsDialog
 import io.github.xyxio.xplayer.ui.formatDuration
 import java.util.Locale
 
@@ -90,6 +91,8 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
     val playMode by viewModel.playMode.collectAsStateWithLifecycle()
     var showSpeedDialog by remember { mutableStateOf(false) }
     var showTimerDialog by remember { mutableStateOf(false) }
+    // M59：「编辑标签」弹窗（播放页控制行最右侧按钮打开，编辑当前播放歌曲的歌名/歌手/专辑）
+    var showTagEditor by remember { mutableStateOf(false) }
     val lyrics by viewModel.lyrics.collectAsStateWithLifecycle()
     val hasLyrics = lyrics?.isNotEmpty() == true
 
@@ -97,12 +100,14 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
     LaunchedEffect(Unit) { viewModel.loadLyricsFor(ui.currentIndex) }
     LaunchedEffect(ui.currentIndex) { viewModel.loadLyricsFor(ui.currentIndex) }
 
-    // 系统返回键：先关弹窗，否则回到进入本页前的媒体库页面（不直接退出应用）
-    BackHandler(enabled = showSpeedDialog || showTimerDialog) {
+    // 系统返回键：先关弹窗（倍速 / 定时 / 编辑标签），否则回到进入本页前的媒体库页面（不直接退出应用）
+    val anyDialogOpen = showSpeedDialog || showTimerDialog || showTagEditor
+    BackHandler(enabled = anyDialogOpen) {
         showSpeedDialog = false
         showTimerDialog = false
+        showTagEditor = false
     }
-    BackHandler(enabled = !showSpeedDialog && !showTimerDialog) {
+    BackHandler(enabled = !anyDialogOpen) {
         onBack()
     }
 
@@ -224,13 +229,19 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
             IconButton(onClick = viewModel::next, modifier = Modifier.size(56.dp)) {
                 Icon(Icons.Default.SkipNext, "下一首", modifier = Modifier.size(40.dp))
             }
-            // 右侧占位按钮：暂无功能，后续按需填入（保持与左侧对称、播放键居中）
-            IconButton(onClick = {}, modifier = Modifier.size(56.dp)) {
+            // 编辑标签（M59）：原来的「⋯」占位按钮改为实功能按钮——点开「编辑标签」弹窗，
+            // 编辑当前播放歌曲的歌名 / 歌手 / 专辑（保存后列表、播放页、迷你条、通知栏/锁屏标题即时刷新）
+            IconButton(
+                onClick = { if (ui.hasMedia) showTagEditor = true },
+                enabled = ui.hasMedia,
+                modifier = Modifier.size(56.dp),
+            ) {
                 Icon(
-                    Icons.Default.MoreHoriz,
-                    contentDescription = "占位",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
-                    modifier = Modifier.size(32.dp),
+                    Icons.Default.Edit,
+                    contentDescription = "编辑标签",
+                    tint = if (ui.hasMedia) MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                    modifier = Modifier.size(28.dp),
                 )
             }
         }
@@ -296,6 +307,20 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
             onCancel = { viewModel.cancelTimer() },
             onExitAfterFinish = { on -> viewModel.setTimerExitAfterFinish(on) },
             onDismiss = { showTimerDialog = false },
+        )
+    }
+
+    // M59：播放页「编辑标签」弹窗（回填当前歌曲的歌名/歌手/专辑；保存 → 写库 + 刷新播放元数据）
+    if (showTagEditor && ui.hasMedia) {
+        EditTagsDialog(
+            initialTitle = ui.title,
+            initialArtist = ui.artist.takeIf { it.isNotBlank() },
+            initialAlbum = ui.album.takeIf { it.isNotBlank() },
+            onDismiss = { showTagEditor = false },
+            onConfirm = { title, artist, album ->
+                viewModel.updateCurrentPlayingTags(title, artist, album)
+                showTagEditor = false
+            },
         )
     }
 }
