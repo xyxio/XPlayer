@@ -1,5 +1,8 @@
 package io.github.xyxio.xplayer.playback
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Bundle
@@ -24,6 +27,9 @@ import com.google.common.util.concurrent.ListenableFuture
  * - 图标随当前播放模式实时变化：顺序播放 = Repeat(ICON_REPEAT_ALL) → 随机播放 = Shuffle(ICON_SHUFFLE_ON) → 单曲循环 = RepeatOne(ICON_REPEAT_ONE)；
  * - 点击走 [ACTION_CYCLE_PLAY_MODE] 自定义命令 → 调 [cyclePlayMode]（与播放页/迷你条同一份播放器状态、同一套循环逻辑）；
  * - 在 shuffle/repeat 变化时（无论来自通知栏按钮、播放页还是迷你条）刷新按钮图标。
+ *
+ * M58：锁屏通知——媒体通知渠道显式声明锁屏可见（lockscreenVisibility = PUBLIC，见 [ensureLockscreenVisibleMediaChannel]），
+ * 配合系统里为本应用打开的「锁屏通知」权限，锁屏时显示与通知中心同款的媒体卡片（含 4 个控制按钮）。
  */
 class XPlayerService : MediaSessionService() {
 
@@ -71,6 +77,8 @@ class XPlayerService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        // M58：媒体通知渠道显式声明「锁屏可见」（要在 Media3 首次创建通知之前建好渠道）
+        ensureLockscreenVisibleMediaChannel()
         val exo = ExoPlayer.Builder(this)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -100,6 +108,22 @@ class XPlayerService : MediaSessionService() {
             .setCustomLayout(listOf(buildCycleModeButton()))
             .build()
         exo.addListener(playerListener)
+    }
+
+    /**
+     * M58：把 Media3 默认媒体通知渠道（id = default_channel_id，名称「正在播放」，低重要性、无角标）
+     * 的锁屏可见性显式设为 PUBLIC —— Media3 自己创建的渠道 lockscreenVisibility 是「未指定」；
+     * 显式声明后，通知（含媒体卡片）在锁屏上默认可见（仍需系统里该应用的「锁屏通知」开关允许，见 README/DESIGN）。
+     * 渠道已存在时仅更新 lockscreenVisibility 等非用户锁定字段。
+     */
+    private fun ensureLockscreenVisibleMediaChannel() {
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        val channel = nm.getNotificationChannel(MEDIA_CHANNEL_ID)
+            ?: NotificationChannel(MEDIA_CHANNEL_ID, MEDIA_CHANNEL_NAME, NotificationManager.IMPORTANCE_LOW).apply {
+                setShowBadge(false)
+            }
+        channel.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        nm.createNotificationChannel(channel)
     }
 
     /** 按当前播放模式生成通知栏「循环方式」按钮（图标 + 无障碍/展示名称） */
@@ -150,5 +174,9 @@ class XPlayerService : MediaSessionService() {
 
         /** 自定义命令：循环切换播放模式（顺序 → 随机 → 单曲循环） */
         private const val ACTION_CYCLE_PLAY_MODE = "io.github.xyxio.xplayer.CYCLE_PLAY_MODE"
+
+        /** Media3 DefaultMediaNotificationProvider 的默认媒体通知渠道（id/名称与它保持一致，M58 预设锁屏可见） */
+        private const val MEDIA_CHANNEL_ID = "default_channel_id"
+        private const val MEDIA_CHANNEL_NAME = "正在播放"
     }
 }

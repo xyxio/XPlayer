@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1~M57 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮、M31 视频显示设置、M32 视频行更多菜单+移出确认、M33 返回音乐侧逻辑修正、M34 横竖屏切换、M35 对称导航+文件夹添加、M36 自动横竖屏+状态栏避让+空态精简、M37 视频控制栏单行透明重做、M38 视频播放页返回键修复、M39 导入按名称排序+拖拽落位重做、M40 批量多选操作、M41 视频标题取真实文件名、M42 AI 字幕引擎改进、M43 歌词文件夹与音乐设置抽屉+UI 微调、M44 左侧滑出抽屉重做、M45 精简（只认 .lrc、去提示文字）、M46 抽屉单页化、M47 拉出触发范围放宽到全页右滑、M48 抽屉设置页极简化、M49 去头部色块横幅、M50 去数量+移除确认弹窗、M51 遮罩左滑关闭、M52 拖拽双向对称+去遮罩水波纹、M53 修复全页手势拦截点击+真机补充我的华语歌词、M54 抽屉去音乐大标题+两级分隔线、M55 抽屉去头部只留滑动开合、M56 图标列对齐+迷你条四键+右缘收紧、M57 通知栏媒体控件加「循环方式」按钮 均装机验证）· 最后更新 2026-12-27
+> 状态：M1~M58 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮、M31 视频显示设置、M32 视频行更多菜单+移出确认、M33 返回音乐侧逻辑修正、M34 横竖屏切换、M35 对称导航+文件夹添加、M36 自动横竖屏+状态栏避让+空态精简、M37 视频控制栏单行透明重做、M38 视频播放页返回键修复、M39 导入按名称排序+拖拽落位重做、M40 批量多选操作、M41 视频标题取真实文件名、M42 AI 字幕引擎改进、M43 歌词文件夹与音乐设置抽屉+UI 微调、M44 左侧滑出抽屉重做、M45 精简（只认 .lrc、去提示文字）、M46 抽屉单页化、M47 拉出触发范围放宽到全页右滑、M48 抽屉设置页极简化、M49 去头部色块横幅、M50 去数量+移除确认弹窗、M51 遮罩左滑关闭、M52 拖拽双向对称+去遮罩水波纹、M53 修复全页手势拦截点击+真机补充我的华语歌词、M54 抽屉去音乐大标题+两级分隔线、M55 抽屉去头部只留滑动开合、M56 图标列对齐+迷你条四键+右缘收紧、M57 通知栏媒体控件加「循环方式」按钮、M58 锁屏媒体卡片 均真机验证）· 最后更新 2026-12-27
 
 ## 1. 目标与边界
 
@@ -418,3 +418,16 @@ MediaTrack.coverPath  String?  // 内嵌封面缓存绝对路径（filesDir/cove
     - App 内迷你条循环按钮本身回归（抽共用函数后）：点一下 → 蓝 Shuffle；再点两下 → 回灰 Repeat ✅。MuMu #1（1920×1080）装 M57 后点播 MyFav 歌曲：4 键迷你条正常、无 FATAL（桌面模拟器无手机通知中心媒体卡片，本功能以真机验证为准）。
     - 测试结束：模式恢复 顺序播放、已暂停、应用停在根页（通知中心收起）；测试点播《我不难过》使该曲播放次数 +1（正常播放行为），未改歌单/曲库数据。
   - 备份：`C:\Users\ADXYX\.dsh\备份\通用\xplayer-m57-notification-cycle-20261227\`（改前 XPlayerService.kt、PlayerViewModel.kt、README.md、DESIGN.md）；交付 APK：`XPlayer-debug-20261227-m57.apk`。
+- **M58 锁屏媒体卡片（与通知中心同款，含 4 个控制按钮）**：
+  - 用户需求：「另外添加上锁屏时的通知,可以和现在通知中心用同款通知卡片」。
+  - 排查：锁屏时 XPlayer 的通知不显示。查系统状态：通知本身没有问题 —— `dumpsys notification --noredact` 显示 `NotificationRecord(... xyxio ...): channel=default_channel_id ... category=transport groupKey=media3_group_key actions=4 vis=PUBLIC`、Flags `ONLY_ALERT_ONCE|NO_CLEAR|FOREGROUND_SERVICE`（Media3 默认已 `setVisibility(PUBLIC)`、MediaStyle、4 个动作、含 M57 的循环方式自定义按钮）；但 vivo 的应用通知设置里 `AppSettings: io.github.xyxio.xplayer.debug (10450) importance=DEFAULT ... isShowKeyguard=false` → **系统里本应用的「锁屏通知」开关是关闭的**（vivo 的每应用门控，对照系统里 473/614 个应用为 true，侧载新应用默认关）。另：媒体通知渠道 `default_channel_id`（名称「正在播放」、IMPORTANCE_LOW）`mLockscreenVisibility=-1000`（未指定）。
+  - 处理：
+    1. **系统设置（关键）**：在真机「设置 → 通知与状态栏 → 锁屏通知」列表里找到 XPlayer（原显示「已关闭锁屏通知」）→ 点进去打开「显示锁屏通知」开关（详情保持「跟随系统（始终）」）。`dumpsys notification` 确认变为 `isShowKeyguard=true`；`adb install -r` 覆盖升级后该权限保持（M58 重装后仍为 true）。
+    2. **App 侧（`XPlayerService.kt`，M58 代码改动）**：新增 `ensureLockscreenVisibleMediaChannel()`，在 `onCreate()` 构建 ExoPlayer/MediaSession 之前先建好（或更新）Media3 所用的 `default_channel_id` 渠道（名称「正在播放」、IMPORTANCE_LOW、无角标），并把 `lockscreenVisibility = Notification.VISIBILITY_PUBLIC` 显式声明（Media3 自己创建的渠道未指定此项）。这样全新安装时渠道自带锁屏可见声明。实测已存在渠道的该字段系统不允许更新（重装后 `mLockscreenVisibility` 仍为 -1000），本机锁屏显示实际由 vivo 的 `isShowKeyguard` 权限门控（已打开）。
+  - 真机实测（iQOO V2352GA，Android 16 / OriginOS，1260×2800；M58 装机 `lastUpdateTime=2026-12-27 18:21:26`，安装时自动点掉 vivo 超级守护「授权本次安装」）：
+    - 打开「显示锁屏通知」后：回 App 点播《我不难过》→ `input keyevent 26` 熄屏 → `input keyevent 224` 亮屏 → 锁屏截图 `m58_lockscreen.png`：**锁屏出现与通知中心同款的媒体卡片**（XPlayer 图标封面、我不难过/孙燕姿、折叠箭头、4 个按钮：上一首 ▶/暂停 下一首/循环双箭头），与通知中心卡片样式一致。
+    - 锁屏 UI 树（`m58_lock_ui2.xml`，com.android.systemui）：XPlayer 卡片 `[56,2020][1204,2372]`，按钮节点 `跳转到上一项 [105,2239][189,2323]`、`播放 [346,2239][430,2323]`、`跳转到下一项 [587,2239][671,2323]`、**`顺序播放 [828,2239][912,2323]`**（M57 自定义循环方式按钮，clickable）。
+    - 锁屏上按钮可点：保持亮屏（`svc power stayon true`，测后恢复 0）后亮屏锁屏状态点击循环按钮 → 截图 `m58_lock2_shuffle.png`：播放中（⏸）且第 4 个按钮变为 **Shuffle 交叉箭头**，`dumpsys media_session` 的 custom action 由「顺序播放」→「随机播放」✅；随后在锁屏上继续点击该按钮，UI 树依次读到 `随机播放 → 单曲循环 → 顺序播放` ✅（锁屏上可直接切换，无需解锁）。注：期间有一条微信通知插入使锁屏媒体卡片上移（按钮 y 2239→1972），按旧坐标点击会点到卡片外（曾出现指纹/密码提示界面），已按实时 UI 树的坐标操作。
+    - 截图证据：`m58_lockscreen.png`（锁屏媒体卡片，暂停态）、`m58_lock2_shuffle.png`（锁屏上点循环方式后变随机播放）、`m58_xplayer_lock_setting.png`（系统 XPlayer 锁屏通知开关已开）。
+    - 测试结束后收尾：模式已在锁屏上点回 **顺序播放**、播放已暂停（`dumpsys media_session`：state=PAUSED，custom action=顺序播放）、`svc power stayon false` 还原（`stay_on_while_plugged_in=0`）、屏幕熄灭锁屏；未改歌单/曲库数据。MuMu 实例本轮已关闭（16416 拒绝连接）故未在模拟器重复验证；M57 时 MuMu 已回归。
+  - 备份：`C:\Users\ADXYX\.dsh\备份\通用\xplayer-m58-lockscreen-notification-20261227\`（改前 `XPlayerService.kt`、README.md、DESIGN.md）；交付 APK：`XPlayer-debug-20261227-m58.apk`。
