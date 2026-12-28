@@ -23,6 +23,18 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+/**
+ * 视频循环方式（M61，视频设置里的「循环方式」项；持久化在 xplayer_video 偏好里）：
+ * - [OFF] 不循环：**默认**，播完当前视频后停在结尾（keep-open 保持最后一帧，不自动切下一个）；
+ * - [ONE] 单个循环：播完当前视频自动从头重播当前视频；
+ * - [ALL] 列表循环：播完自动切到下一个视频，最后一个播完回到第一个继续循环。
+ */
+enum class VideoLoopMode(val label: String) {
+    OFF("不循环"),
+    ONE("单个循环"),
+    ALL("列表循环"),
+}
+
 data class VideoUiState(
     val hasMedia: Boolean = false,
     val isPlaying: Boolean = false,
@@ -51,6 +63,8 @@ data class VideoUiState(
     val videoLandscape: Boolean? = null,
     /** 是否按视频内容自动决定横竖屏（用户手动点切换按钮后为 false，切到下一个视频时恢复 true） */
     val autoOrientation: Boolean = true,
+    /** 视频循环方式（M61）：默认 OFF=不循环，播完停在结尾（暂停） */
+    val loopMode: VideoLoopMode = VideoLoopMode.OFF,
 )
 
 /**
@@ -75,9 +89,16 @@ class VideoPlayerViewModel(private val appContext: Context) {
         VideoUiState(
             nightMode = prefs.getBoolean(KEY_NIGHT_MODE, false),
             speed = snapBoostSpeed(prefs.getFloat(KEY_SPEED, 1.0f).toDouble()),
+            loopMode = loadLoopModePref(),
         )
     )
     val state: StateFlow<VideoUiState> = _state.asStateFlow()
+
+    /** 读取持久化的视频循环方式（默认不循环 OFF） */
+    private fun loadLoopModePref(): VideoLoopMode {
+        val name = prefs.getString(KEY_LOOP_MODE, VideoLoopMode.OFF.name) ?: VideoLoopMode.OFF.name
+        return runCatching { VideoLoopMode.valueOf(name) }.getOrDefault(VideoLoopMode.OFF)
+    }
 
     private var pollJob: Job? = null
     private var asrJob: Job? = null
@@ -286,6 +307,23 @@ class VideoPlayerViewModel(private val appContext: Context) {
 
     fun toggleNightMode() = setNightMode(!_state.value.nightMode)
 
+    // ---------- 视频循环方式（M61：视频设置里的「循环方式」项，持久化） ----------
+    fun setLoopMode(mode: VideoLoopMode) {
+        prefs.edit().putString(KEY_LOOP_MODE, mode.name).apply()
+        _state.value = _state.value.copy(loopMode = mode)
+    }
+
+    /** 点设置项循环切换：不循环（默认，播完暂停）→ 单个循环 → 列表循环 → 不循环 */
+    fun cycleLoopMode() {
+        setLoopMode(
+            when (_state.value.loopMode) {
+                VideoLoopMode.OFF -> VideoLoopMode.ONE
+                VideoLoopMode.ONE -> VideoLoopMode.ALL
+                VideoLoopMode.ALL -> VideoLoopMode.OFF
+            }
+        )
+    }
+
     /**
      * 用户手动切换了横竖屏：关闭「按视频内容自动」开关，保持用户选择。
      * （切到下一个视频时 loadCurrent 会把 autoOrientation 复位为 true）
@@ -340,12 +378,32 @@ class VideoPlayerViewModel(private val appContext: Context) {
                     durationMs = if (dur > 0) dur else _state.value.durationMs,
                     videoLandscape = detectedLandscape ?: _state.value.videoLandscape,
                 )
-                // 播完自动下一首
-                if (eof && index != eofHandledFor && index < queue.lastIndex) {
-                    eofHandledFor = index
-                    Log.d(TAG, "eof -> next")
-                    index++
-                    loadCurrent()
+                // 播完处理（M61：按视频循环方式；默认 OFF=不循环 → 停在结尾/暂停，不自动切下一个）
+                if (!eof) {
+                    // EOF 已解除（被 seek 回去/重新播放）：允许本轮再次触发
+                    if (eofHandledFor == index) eofHandledFor = -1
+                } else if (index != eofHandledFor) {
+                    when (_state.value.loopMode) {
+                        VideoLoopMode.OFF -> {
+                            // 不循环：保持 keep-open 停在最后一帧（isPlaying=!pause&&!eof=false → 暂停态）
+                            eofHandledFor = index
+                            Log.d(TAG, "eof -> stop at end (loop off)")
+                        }
+                        VideoLoopMode.ONE -> {
+                            // 单个循环：回到开头继续播放当前视频
+                            eofHandledFor = index
+                            Log.d(TAG, "eof -> loop one")
+                            m.command("seek", "0", "absolute+exact")
+                            m.setPropertyBoolean("pause", false)
+                        }
+                        VideoLoopMode.ALL -> {
+                            // 列表循环：下一个；最后一个播完回到第一个继续循环
+                            eofHandledFor = index
+                            Log.d(TAG, "eof -> next (loop all)")
+                            index = if (index < queue.lastIndex) index + 1 else 0
+                            loadCurrent()
+                        }
+                    }
                 }
                 delay(500)
             }
@@ -365,6 +423,7 @@ class VideoPlayerViewModel(private val appContext: Context) {
         _state.value = VideoUiState(
             nightMode = prefs.getBoolean(KEY_NIGHT_MODE, false),
             speed = snapBoostSpeed(prefs.getFloat(KEY_SPEED, 1.0f).toDouble()),
+            loopMode = loadLoopModePref(),
         )
         _asrState.value = AsrState.Idle
     }
@@ -471,6 +530,8 @@ class VideoPlayerViewModel(private val appContext: Context) {
         private const val TAG = "VideoPlayerVM"
         private const val KEY_NIGHT_MODE = "night_mode"
         private const val KEY_SPEED = "fixed_speed"
+        /** M61：视频循环方式（OFF/ONE/ALL） */
+        private const val KEY_LOOP_MODE = "loop_mode"
         /** 常规固定倍速档位：每 0.5x 一档，共 8 档 */
         val FIXED_SPEED_STOPS: List<Double> = listOf(0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0)
     }
