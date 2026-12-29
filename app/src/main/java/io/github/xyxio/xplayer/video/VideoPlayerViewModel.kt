@@ -6,6 +6,7 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import android.view.Surface
 import io.github.xyxio.xplayer.data.db.MediaTrack
+import io.github.xyxio.xplayer.data.repo.MediaRepository
 import io.github.xyxio.xplayer.data.scan.MediaScanner
 import io.github.xyxio.xplayer.video.asr.AsrEngine
 import io.github.xyxio.xplayer.video.asr.AsrState
@@ -68,13 +69,22 @@ data class VideoUiState(
     val autoOrientation: Boolean = true,
     /** 视频循环方式（M61）：默认 OFF=不循环，播完停在结尾（暂停） */
     val loopMode: VideoLoopMode = VideoLoopMode.OFF,
+    /**
+     * M64：刚按上次保存位置续播到的毫秒（>0 时 UI 弹一次「已从上次位置 0:xx 继续播放」Toast，
+     * 之后调 [clearResumeNotice] 清空；null=本次没有续播）。
+     */
+    val resumeNoticeMs: Long? = null,
 )
 
 /**
  * libmpv 视频播放管理。参考 mpvKt（Apache-2.0）MediaPlaybackService 精简：
  * Surface 生命周期 attach/resize/detach + content:// 转 fd:// + 属性轮询。
  */
-class VideoPlayerViewModel(private val appContext: Context) {
+class VideoPlayerViewModel(
+    private val appContext: Context,
+    /** M64：用于保存/读取视频播放位置（最近播放进度 + 再次打开续播）；可空以便独立测试 */
+    private val repo: MediaRepository? = null,
+) {
 
     private var mpv: MPV? = null
     private var hasSurface = false
@@ -107,6 +117,15 @@ class VideoPlayerViewModel(private val appContext: Context) {
     private var asrJob: Job? = null
     private val asr = AsrEngine(appContext)
     private var currentTrackId: Long = -1L
+
+    // ---------- M64：视频播放进度记录 / 续播 ----------
+    /** 待应用的续播位置（毫秒；null=从头播放）。loadCurrent 时按曲目 lastPositionMs 计算，轮询里等新文件加载完成后 seek 一次 */
+    @Volatile private var pendingResumeMs: Long? = null
+    /** 最近一次 loadfile 给 mpv 的 path（用于确认新文件已加载后再应用续播 seek） */
+    @Volatile private var currentLoadPath: String? = null
+    /** 位置保存节流：上次落库时间 / 位置 */
+    private var lastSaveAtMs: Long = 0L
+    private var lastSavedPosMs: Long = -1L
 
     private val _asrState = MutableStateFlow<AsrState>(AsrState.Idle)
     val asrState: StateFlow<AsrState> = _asrState.asStateFlow()
@@ -154,12 +173,17 @@ class VideoPlayerViewModel(private val appContext: Context) {
         val uri = track.contentUri?.takeIf { it.isNotEmpty() }?.let { Uri.parse(it) } ?: MediaScanner.videoUri(track.id)
         val path = uriToMpvPath(uri)
         currentTrackId = track.id
+        currentLoadPath = path
+        // M64：读取该视频上次播放位置准备续播（<1s 视为刚开头、已看完则从头）；重置保存节流
+        pendingResumeMs = computeResumeMs(track).takeIf { it > 0 }
+        lastSaveAtMs = 0L
+        lastSavedPosMs = -1L
         // 切视频时清除上一部的外挂字幕与缓存显示
         val cached = runCatching { asr.loadCached(track.id) }.getOrNull().orEmpty()
         _state.value = _state.value.copy(
             hasMedia = true, title = track.title, index = index, count = queue.size,
             subtitleCues = cached, subtitleVisible = cached.isNotEmpty(),
-            videoLandscape = null, autoOrientation = true,
+            videoLandscape = null, autoOrientation = true, resumeNoticeMs = null,
         )
         if (hasSurface) {
             m.command("loadfile", path)
@@ -199,6 +223,7 @@ class VideoPlayerViewModel(private val appContext: Context) {
         savedVid?.let { m.setPropertyString("vid", it) }
         savedVid = null
         pendingPath?.let {
+            currentLoadPath = it
             m.command("loadfile", it)
             m.setPropertyBoolean("pause", false)
             m.setPropertyDouble("speed", _state.value.speed.coerceIn(0.5, 4.0))
@@ -351,6 +376,35 @@ class VideoPlayerViewModel(private val appContext: Context) {
         loadCurrent()
     }
 
+    // ---------- M64：播放进度记录 / 续播 ----------
+    /**
+     * M64：根据该视频上次保存的 lastPositionMs 计算续播位置；0 表示从头播放。
+     * 规则：从未记录（< 1 秒）或已看到结尾（距结尾 ≤ 2 秒 / 已看完）→ 从头；其余 → 从上次位置继续。
+     */
+    private fun computeResumeMs(track: MediaTrack): Long {
+        val saved = track.lastPositionMs
+        if (saved < RESUME_MIN_MS) return 0L
+        val dur = track.durationMs
+        if (dur > 0 && saved >= dur - RESUME_TAIL_GUARD_MS) return 0L
+        return saved
+    }
+
+    /** M64：异步把某个视频的播放位置写库（供「最近播放」显示进度 & 下次打开续播）；失败忽略 */
+    private fun savePositionAsync(trackId: Long, positionMs: Long) {
+        val r = repo ?: return
+        if (trackId <= 0) return
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching { r.savePosition(trackId, positionMs.coerceAtLeast(0L)) }
+        }
+    }
+
+    /** M64：UI 已弹出续播提示后清空（避免重复 Toast） */
+    fun clearResumeNotice() {
+        if (_state.value.resumeNoticeMs != null) {
+            _state.value = _state.value.copy(resumeNoticeMs = null)
+        }
+    }
+
     // ---------- 状态轮询 ----------
     private fun startPolling() {
         pollJob?.cancel()
@@ -366,17 +420,58 @@ class VideoPlayerViewModel(private val appContext: Context) {
                 val vw = runCatching { m.getPropertyInt("width") ?: 0 }.getOrDefault(0)
                 val vh = runCatching { m.getPropertyInt("height") ?: 0 }.getOrDefault(0)
                 val detectedLandscape: Boolean? = if (vw > 0 && vh > 0 && vw != vh) vw > vh else null
+                val trackId = queue.getOrNull(index)?.id ?: -1L
+                // M64：新文件是否已加载（mpv 当前 path 与 loadfile 的 path 一致；读不到 path 时不以此阻塞）
+                val mpvPath = runCatching { m.getPropertyString("path") }.getOrNull()
+                val loaded = dur > 0 && (currentLoadPath == null || mpvPath == null || mpvPath == currentLoadPath)
+                var shownPos = pos
+                var resumeNotice = _state.value.resumeNoticeMs
+                // M64：续播 —— 新文件真正加载后，按上次保存位置 seek 一次（只做一次，之后清 pendingResumeMs）
+                val resumeMs = pendingResumeMs
+                if (resumeMs != null && loaded && !eof && trackId > 0) {
+                    val target = resumeMs.coerceIn(0L, (dur - 300L).coerceAtLeast(0L))
+                    m.command("seek", (target / 1000.0).toString(), "absolute+exact")
+                    pendingResumeMs = null
+                    shownPos = target
+                    resumeNotice = target
+                    lastSavedPosMs = -1L
+                    lastSaveAtMs = 0L
+                    Log.d(TAG, "resume seek to ${target}ms (track $trackId)")
+                }
                 _state.value = _state.value.copy(
                     isPlaying = !pause && !eof,
-                    positionMs = if (pos > 0) pos else _state.value.positionMs,
+                    positionMs = if (shownPos > 0) shownPos else _state.value.positionMs,
                     durationMs = if (dur > 0) dur else _state.value.durationMs,
                     videoLandscape = detectedLandscape ?: _state.value.videoLandscape,
+                    resumeNoticeMs = resumeNotice,
                 )
-                // 播完处理（M61：按视频循环方式；默认 OFF=不循环 → 停在结尾/暂停，不自动切下一个）
+                // M64：保存播放位置 —— 播放中约每 1.5 秒落库一次；暂停时位置有变化也立即保存（到结尾的在 EOF 分支记「看完」）
+                if (loaded && trackId > 0 && !eof && pos > 0) {
+                    val now = System.currentTimeMillis()
+                    val cappedPos = if (dur > 0) pos.coerceAtMost(dur) else pos
+                    if (!pause) {
+                        if (lastSavedPosMs < 0 || now - lastSaveAtMs >= SAVE_INTERVAL_MS) {
+                            savePositionAsync(trackId, cappedPos)
+                            lastSavedPosMs = cappedPos
+                            lastSaveAtMs = now
+                        }
+                    } else if (lastSavedPosMs != cappedPos) {
+                        savePositionAsync(trackId, cappedPos)
+                        lastSavedPosMs = cappedPos
+                        lastSaveAtMs = now
+                    }
+                }
+                // 播完处理（M61/M62：按视频循环方式；默认 OFF=不循环 → 停在结尾/暂停，不自动切下一个）
                 if (!eof) {
                     // EOF 已解除（被 seek 回去/重新播放）：允许本轮再次触发
                     if (eofHandledFor == index) eofHandledFor = -1
                 } else if (index != eofHandledFor) {
+                    // M64：播到结尾 → 把该视频的播放位置记为看完（= duration；下次打开视为已看完从头播，最近播放显示「已看完」）
+                    if (dur > 0 && trackId > 0) {
+                        savePositionAsync(trackId, dur)
+                        lastSavedPosMs = dur
+                        lastSaveAtMs = System.currentTimeMillis()
+                    }
                     when (_state.value.loopMode) {
                         VideoLoopMode.OFF -> {
                             // 不循环：保持 keep-open 停在最后一帧（isPlaying=!pause&&!eof=false → 暂停态）
@@ -419,6 +514,28 @@ class VideoPlayerViewModel(private val appContext: Context) {
     }
 
     fun release() {
+        // M64：退出前把当前视频的播放位置落库（续播 / 最近播放进度）——优先用 mpv 实时位置，避免轮询 500ms 的滞后
+        runCatching {
+            val m = mpv
+            val st = _state.value
+            val id = currentTrackId
+            if (id > 0) {
+                val livePos = ((m?.getPropertyDouble("time-pos") ?: 0.0) * 1000).toLong()
+                val liveDur = ((m?.getPropertyDouble("duration") ?: 0.0) * 1000).toLong()
+                val durMs = if (liveDur > 0) liveDur else st.durationMs
+                var saveMs = maxOf(livePos, st.positionMs)
+                if (saveMs > 0) {
+                    if (durMs > 0) {
+                        saveMs = saveMs.coerceAtMost(durMs)
+                        // 已到结尾（keep-open 停在最后一帧）→ 记为看完（= duration）
+                        if (saveMs >= durMs - 300L) saveMs = durMs
+                    }
+                    savePositionAsync(id, saveMs)
+                }
+            }
+        }
+        pendingResumeMs = null
+        currentLoadPath = null
         pollJob?.cancel()
         pollJob = null
         asrJob?.cancel()
@@ -542,5 +659,11 @@ class VideoPlayerViewModel(private val appContext: Context) {
         private const val KEY_LOOP_MODE = "loop_mode"
         /** 常规固定倍速档位：每 0.5x 一档，共 8 档 */
         val FIXED_SPEED_STOPS: List<Double> = listOf(0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0)
+        /** M64：续播最小位置（小于它视为刚开头，从头播） */
+        const val RESUME_MIN_MS: Long = 1000L
+        /** M64：距结尾该范围内视为已看完（不续播、从头播；最近播放显示「已看完」） */
+        const val RESUME_TAIL_GUARD_MS: Long = 2000L
+        /** M64：播放中保存进度的间隔（毫秒） */
+        private const val SAVE_INTERVAL_MS: Long = 1500L
     }
 }

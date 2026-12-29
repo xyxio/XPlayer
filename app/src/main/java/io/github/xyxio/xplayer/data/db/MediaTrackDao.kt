@@ -136,6 +136,10 @@ interface MediaTrackDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(tracks: List<MediaTrack>)
 
+    /** M64：扫描来的全部行（用于扫描同步前合并已有用户数据：播放统计/续播位置/收藏等） */
+    @Query("SELECT * FROM media_track WHERE uploaded = 0")
+    suspend fun allScanned(): List<MediaTrack>
+
     /** 只清理扫描来的（uploaded=0）条目，上传歌曲不受重新扫描影响 */
     @Query("DELETE FROM media_track WHERE uploaded = 0 AND id NOT IN (:keepIds)")
     suspend fun deleteMissing(keepIds: List<Long>)
@@ -152,9 +156,30 @@ interface MediaTrackDao {
 
     @Transaction
     suspend fun sync(tracks: List<MediaTrack>) {
-        upsertAll(tracks)
-        val keep = tracks.map { it.id }
-        if (keep.isNotEmpty()) deleteMissing(keep) else deleteAllScanned()
+        if (tracks.isEmpty()) {
+            deleteAllScanned()
+            return
+        }
+        // M64：upsertAll 是 REPLACE 写入，扫描得到的 MediaTrack 播放统计/位置都是默认值 0；
+        // 必须先把已有扫描行上的用户数据合并回来，否则每次启动扫描都会把
+        // playCount / lastPlayedAt / lastPositionMs（最近播放记录 + 视频续播位置）/ isFavorite 等清零。
+        val existingById = allScanned().associateBy { it.id }
+        val merged = tracks.map { t ->
+            val e = existingById[t.id]
+            if (e == null) t else t.copy(
+                playCount = e.playCount,
+                lastPlayedAt = e.lastPlayedAt,
+                isFavorite = e.isFavorite,
+                lastPositionMs = e.lastPositionMs,
+                uploaded = e.uploaded || t.uploaded,
+                lyricPath = e.lyricPath ?: t.lyricPath,
+                coverPath = e.coverPath ?: t.coverPath,
+                sortOrder = e.sortOrder,
+                contentUri = e.contentUri ?: t.contentUri,
+            )
+        }
+        upsertAll(merged)
+        deleteMissing(tracks.map { it.id })
     }
 }
 

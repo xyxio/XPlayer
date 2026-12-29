@@ -175,6 +175,13 @@ fun VideoScreen(
             else -> {}
         }
     }
+    // M64：续播提示 —— 刚按上次保存位置继续播放时 Toast 一次（「已从上次位置 0:05 继续播放」）
+    LaunchedEffect(state.resumeNoticeMs) {
+        state.resumeNoticeMs?.let { ms ->
+            android.widget.Toast.makeText(context, "已从上次位置 ${formatBarTime(ms)} 继续播放", android.widget.Toast.LENGTH_SHORT).show()
+            viewModel.clearResumeNotice()
+        }
+    }
 
     // 返回键：字幕/倍速/设置面板打开时先关面板；否则退出播放页回到打开视频前所在的页面
     // （播放单详情 / 最近播放列表由媒体库保留的状态决定，这里不再改动媒体库层级）

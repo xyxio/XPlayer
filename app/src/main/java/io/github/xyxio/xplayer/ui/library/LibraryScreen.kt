@@ -113,6 +113,7 @@ import io.github.xyxio.xplayer.playback.PlaybackUi
 import io.github.xyxio.xplayer.playback.PlayerViewModel
 import io.github.xyxio.xplayer.ui.EditTagsDialog
 import io.github.xyxio.xplayer.ui.formatDuration
+import io.github.xyxio.xplayer.video.VideoPlayerViewModel
 import io.github.xyxio.xplayer.ui.formatLabel
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
@@ -2004,11 +2005,26 @@ private fun RecentVideosTab(
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
                 itemsIndexed(videos, key = { _, v -> v.id }) { i, video ->
+                    // M64：播放记录显示「看到哪了」——部分观看显示「看到 0:12」，看到结尾显示「已看完」；旧记录（无位置）不显示
+                    val dur = video.durationMs
+                    val saved = video.lastPositionMs
+                    val watched = if (dur > 0 && saved > 0) saved.coerceAtMost(dur) else 0L
+                    val finished = dur > 0 && watched >= dur - VideoPlayerViewModel.RESUME_TAIL_GUARD_MS
                     TrackRow(
                         track = video,
                         videoDisplay = display,
                         isAudioRow = false,
                         onClick = { onPlay(videos, i) },
+                        trailing = {
+                            if (dur > 0 && saved > 0 && (finished || watched >= VideoPlayerViewModel.RESUME_MIN_MS)) {
+                                Text(
+                                    if (finished) "已看完" else "看到 ${formatDuration(watched)}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (finished) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                )
+                            }
+                        },
                     )
                     if (i < videos.lastIndex) RowSeparator()
                 }

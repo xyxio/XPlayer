@@ -62,7 +62,8 @@ fun XPlayerApp() {
     val lyricFolderStore = remember { io.github.xyxio.xplayer.data.prefs.LyricFolderStore.get(context) }
     val libraryVm = remember { LibraryViewModel(repo, displayStore, videoDisplayStore, lyricFolderStore) }
     val playerVm = remember { PlayerViewModel(context, repo) }
-    val videoVm = remember { VideoPlayerViewModel(context) }
+    // M64：传入 repo，用于保存/读取视频播放位置（最近播放进度 + 再次打开续播）
+    val videoVm = remember { VideoPlayerViewModel(context, repo) }
 
     var granted by remember {
         mutableStateOf(
