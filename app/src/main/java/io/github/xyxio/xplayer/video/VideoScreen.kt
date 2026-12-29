@@ -454,19 +454,20 @@ fun VideoScreen(
 
         // ---- M61：竖直滑动手势指示条（仿参考图：百分比在上 → 竖条（下段蓝色填充）→ 图标在下）----
         // 左半屏调亮度 → 指示条显示在屏幕右侧；右半屏调音量 → 指示条显示在屏幕左侧；两者左右对称。
-        // M62：指示条改小（宽 64dp、竖条 112dp 高）并整体下移，避开左上角标题（左侧音量条不再压住标题）
+        // M62：指示条改小（宽 64dp、竖条 112dp 高）并整体下移，避开左上角标题（左侧音量条不再压住标题）；
+        // 同时左右各内收 64dp（仍镜像对称），避开右下角新增的月亮/循环图标列（M62b 真机发现亮度条与月亮/循环图标重叠后调整）
         brightnessIndicator?.let { pct ->
             VerticalAdjustIndicator(
                 percent = pct,
                 volume = false,
-                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 16.dp, top = 24.dp),
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 64.dp, top = 24.dp),
             )
         }
         volumeIndicator?.let { pct ->
             VerticalAdjustIndicator(
                 percent = pct,
                 volume = true,
-                modifier = Modifier.align(Alignment.CenterStart).padding(start = 16.dp, top = 24.dp),
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = 64.dp, top = 24.dp),
             )
         }
 
