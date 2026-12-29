@@ -1936,6 +1936,8 @@ private fun VideoPlaylistDetailTab(
                                 track = video,
                                 videoDisplay = display,
                                 isAudioRow = false,
+                                // M63：播放单里的视频显示序号（从 1 开始，与歌单详情一致；拖动排序后序号随位置刷新）
+                                index = i + 1,
                                 isDragging = reorder.draggingIndex == i,
                                 onLongClick = { onEnterSelection(video.id) },
                                 onClick = { onPlay(videos, i) },
