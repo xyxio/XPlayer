@@ -22,17 +22,21 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.random.Random
 
 /**
- * 视频循环方式（M61，视频设置里的「循环方式」项；持久化在 xplayer_video 偏好里）：
+ * 视频循环方式（持久化在 xplayer_video 偏好里；M62 起新增随机循环，图标随模式变化）：
  * - [OFF] 不循环：**默认**，播完当前视频后停在结尾（keep-open 保持最后一帧，不自动切下一个）；
  * - [ONE] 单个循环：播完当前视频自动从头重播当前视频；
- * - [ALL] 列表循环：播完自动切到下一个视频，最后一个播完回到第一个继续循环。
+ * - [ALL] 列表循环：播完自动切到下一个视频，最后一个播完回到第一个继续循环；
+ * - [RANDOM] 随机循环（M62）：播完从播放单里随机挑一个「不是当前视频」的视频播放；
+ *   播放单只有一个视频时等同于单个循环（从头重播自己）。
  */
 enum class VideoLoopMode(val label: String) {
     OFF("不循环"),
     ONE("单个循环"),
     ALL("列表循环"),
+    RANDOM("随机循环"),
 }
 
 data class VideoUiState(
@@ -41,7 +45,6 @@ data class VideoUiState(
     val title: String = "",
     val positionMs: Long = 0,
     val durationMs: Long = 0,
-    val volume: Double = 100.0,
     /** 常规固定倍速（用户设定的常驻倍速，0.5–4.0，持久化；长按临时倍速松手后恢复到此值） */
     val speed: Double = 1.0,
     val index: Int = 0,
@@ -121,6 +124,8 @@ class VideoPlayerViewModel(private val appContext: Context) {
         // 真机可改 auto-safe（后续做成设置项）
         m.setOptionString("hwdec", "no")
         m.setPropertyBoolean("keep-open", true)
+        // M62：视频音量与系统媒体音量同步 —— 实际响度统一由系统 STREAM_MUSIC 音量控制，mpv 内部音量固定 100%
+        m.setPropertyDouble("volume", 100.0)
         m.setPropertyBoolean("input-default-bindings", true)
         // 移动端限制缓存
         m.setOptionString("demuxer-max-bytes", "64M")
@@ -307,19 +312,20 @@ class VideoPlayerViewModel(private val appContext: Context) {
 
     fun toggleNightMode() = setNightMode(!_state.value.nightMode)
 
-    // ---------- 视频循环方式（M61：视频设置里的「循环方式」项，持久化） ----------
+    // ---------- 视频循环方式（M61 起持久化；M62 增加随机循环，控制栏图标单按钮切换） ----------
     fun setLoopMode(mode: VideoLoopMode) {
         prefs.edit().putString(KEY_LOOP_MODE, mode.name).apply()
         _state.value = _state.value.copy(loopMode = mode)
     }
 
-    /** 点设置项循环切换：不循环（默认，播完暂停）→ 单个循环 → 列表循环 → 不循环 */
+    /** 点循环方式图标循环切换：不循环（默认，播完暂停）→ 单个循环 → 列表循环 → 随机循环 → 不循环 */
     fun cycleLoopMode() {
         setLoopMode(
             when (_state.value.loopMode) {
                 VideoLoopMode.OFF -> VideoLoopMode.ONE
                 VideoLoopMode.ONE -> VideoLoopMode.ALL
-                VideoLoopMode.ALL -> VideoLoopMode.OFF
+                VideoLoopMode.ALL -> VideoLoopMode.RANDOM
+                VideoLoopMode.RANDOM -> VideoLoopMode.OFF
             }
         )
     }
@@ -330,18 +336,6 @@ class VideoPlayerViewModel(private val appContext: Context) {
      */
     fun setAutoOrientation(enabled: Boolean) {
         _state.value = _state.value.copy(autoOrientation = enabled)
-    }
-
-    fun setVolume(value: Double) {
-        mpv?.setPropertyDouble("volume", value.coerceIn(0.0, 130.0))
-        _state.value = _state.value.copy(volume = value)
-    }
-
-    fun adjustVolume(delta: Double) {
-        val m = mpv ?: return
-        val v = ((m.getPropertyDouble("volume") ?: 100.0) + delta).coerceIn(0.0, 130.0)
-        m.setPropertyDouble("volume", v)
-        _state.value = _state.value.copy(volume = v)
     }
 
     fun next() {
@@ -402,6 +396,20 @@ class VideoPlayerViewModel(private val appContext: Context) {
                             Log.d(TAG, "eof -> next (loop all)")
                             index = if (index < queue.lastIndex) index + 1 else 0
                             loadCurrent()
+                        }
+                        VideoLoopMode.RANDOM -> {
+                            // M62 随机循环：从播放单里随机挑一个不是当前视频的播放；只有一个视频时从头重播自己
+                            eofHandledFor = index
+                            Log.d(TAG, "eof -> random")
+                            if (queue.size <= 1) {
+                                m.command("seek", "0", "absolute+exact")
+                                m.setPropertyBoolean("pause", false)
+                            } else {
+                                var nextIdx = index
+                                while (nextIdx == index) nextIdx = Random.nextInt(queue.size)
+                                index = nextIdx
+                                loadCurrent()
+                            }
                         }
                     }
                 }
@@ -530,7 +538,7 @@ class VideoPlayerViewModel(private val appContext: Context) {
         private const val TAG = "VideoPlayerVM"
         private const val KEY_NIGHT_MODE = "night_mode"
         private const val KEY_SPEED = "fixed_speed"
-        /** M61：视频循环方式（OFF/ONE/ALL） */
+        /** 视频循环方式（OFF/ONE/ALL/RANDOM；M62 起含随机循环） */
         private const val KEY_LOOP_MODE = "loop_mode"
         /** 常规固定倍速档位：每 0.5x 一档，共 8 档 */
         val FIXED_SPEED_STOPS: List<Double> = listOf(0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0)

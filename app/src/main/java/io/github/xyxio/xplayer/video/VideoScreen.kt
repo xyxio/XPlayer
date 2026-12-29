@@ -2,12 +2,21 @@ package io.github.xyxio.xplayer.video
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.media.AudioManager
+import android.net.Uri
+import android.provider.Settings
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,6 +30,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,8 +59,10 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.VolumeUp
@@ -104,16 +116,19 @@ import kotlin.math.roundToInt
 import java.util.Locale
 
 /**
- * 视频播放页（libmpv）。手势（仿 B 站 / MX；M61 起左右半屏对称）：
+ * 视频播放页（libmpv）。手势（仿 B 站 / MX；M61 起左右半屏对称；M62 与系统亮度/音量同步）：
  * 单击=控制栏显隐；**双击=暂停/继续**；
  * **长按=临时 2.0x 倍速**（松手恢复，顶部显示「2.0x 倍速中」）；
- * **左半屏竖滑=亮度**（上滑变亮/下滑变暗；指示条显示在屏幕**右侧**）；
- * **右半屏竖滑=音量**（上滑变大/下滑变小；指示条显示在屏幕**左侧**，与亮度条左右对称）；
+ * **左半屏竖滑=系统亮度**（上滑变亮/下滑变暗，直接写系统亮度并保留；若当前为自动亮度会切到手动亮度并提示一次；需「修改系统设置」权限，未授权弹窗引导；指示条显示在屏幕**右侧**）；
+ * **右半屏竖滑=系统媒体音量**（上滑变大/下滑变小，调系统 STREAM_MUSIC 音量步进，指示条最高 100%；指示条显示在屏幕**左侧**，与亮度条左右对称）；
  * 指示条样式（M61，仿参考图）：顶部百分比 → 中间竖向圆角条（灰色轨道、下段蓝色填充）→ 底部图标；
+ * M62：指示条缩小并下移（宽 64dp / 竖条高 112dp），避开左上角标题（音量条不再压住标题）。
  * 横滑画面或拖动底部进度条=seek：拖动中画面中央显示仿图样式的大号时间「当前时间」+ 下一行「[-剩余时间]」。
- * 控制栏（仿 B 站样式）：**透明无蒙层**，底部一行 = 播放/暂停 + 可拖动进度条 + 时间 + 设置⚙ + 横竖屏；
- * 无 ±10s 按钮、无弹幕。固定倍速 / 夜间模式 / 字幕 / 循环方式 收进 ⚙ 设置面板（M61：无标题行、多项同行）；
- * 打开设置面板时视频自动暂停；点面板上方空白处只关闭面板（不穿透到视频）；面板打开时画面手势全部让位。
+ * 控制栏（M62 按参考图把设置项全部抽出，**透明无蒙层**）：
+ * 底部一行 = 播放/暂停 + 可拖动进度条 + 时间 + 设置⚙（留空占位，无功能）+ 字幕 icon + 倍速（直接显示当前倍速，如 1.0x）+ 横竖屏切换；
+ * 右下角竖排 = 月亮 icon（夜间模式，蓝光填充=开）+ 循环方式 icon（不循环 Repeat 白 / 单个循环 RepeatOne 蓝 / 列表循环 Repeat 蓝 / 随机循环 Shuffle 蓝）；
+ * 字幕 icon 蓝=字幕开启，点按打开字幕面板（AI 识别字幕等）；固定倍速点按从屏幕右侧滑出抽屉（SpeedDrawer），选择后/点左侧空白/返回键收回；
+ * 无 ±10s 按钮、无弹幕。抽屉/字幕面板打开时画面手势全部让位、点空白只关面板不穿透。
  * 字幕面板可「AI 识别字幕」（离线 Vosk 中文模型），生成后自动显示并缓存。
  */
 @Composable
@@ -127,7 +142,6 @@ fun VideoScreen(
     var overlayText by remember { mutableStateOf<String?>(null) }
     var showSubtitlePanel by remember { mutableStateOf(false) }
     var showSpeedPanel by remember { mutableStateOf(false) }
-    var showSettingsPanel by remember { mutableStateOf(false) }
     val context = LocalContext.current
     // 横竖屏切换：当前是否横屏（Configuration.orientation）
     val configuration = LocalConfiguration.current
@@ -137,17 +151,15 @@ fun VideoScreen(
     // 倍速条在屏幕上的位置/宽度（长按后滑动按倍速条轨道映射倍速）
     val barGeo = remember { BoostBarGeo() }
 
-    // ---- M61：亮度/音量手势指示、亮度状态、进度拖动大号时间预览 ----
-    val hostActivity = remember(context) { findActivity(context) }
-    /** 进入视频页前窗口的原始亮度（退出时还原；-1 = 跟随系统） */
-    val originalWindowBrightness = remember { hostActivity?.window?.attributes?.screenBrightness ?: -1f }
-    /** 当前亮度 0.01–1（进入页面时取窗口亮度，没有则取系统亮度）；左半屏竖滑调整 */
-    var brightness by remember { mutableFloatStateOf(readInitialBrightness(context)) }
-    /** 亮度/音量指示条显示值（null=不显示）；百分比 */
+    // ---- M62：亮度/音量手势直接改「系统亮度 / 系统媒体音量」并与之同步；指示条只显示百分比（音量最高 100%）----
+    val audioManager = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    /** 亮度/音量指示条显示值（null=不显示）；百分比（音量 = 系统 STREAM_MUSIC 当前步进 / 最大步进） */
     var brightnessIndicator by remember { mutableStateOf<Int?>(null) }
     var volumeIndicator by remember { mutableStateOf<Int?>(null) }
     /** 进度拖动预览的目标时间（毫秒，null=未在拖动）；显示大号当前时间 + [-剩余] */
     var seekPreviewMs by remember { mutableStateOf<Long?>(null) }
+    /** 亮度手势缺少「修改系统设置」权限时弹窗引导授权（M62） */
+    var showBrightnessPermDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(overlayText) {
         if (overlayText != null) {
@@ -166,11 +178,10 @@ fun VideoScreen(
 
     // 返回键：字幕/倍速/设置面板打开时先关面板；否则退出播放页回到打开视频前所在的页面
     // （播放单详情 / 最近播放列表由媒体库保留的状态决定，这里不再改动媒体库层级）
-    val anyPanelOpen = showSubtitlePanel || showSpeedPanel || showSettingsPanel
+    val anyPanelOpen = showSubtitlePanel || showSpeedPanel
     BackHandler(enabled = anyPanelOpen) {
         showSubtitlePanel = false
         showSpeedPanel = false
-        showSettingsPanel = false
     }
     BackHandler(enabled = !anyPanelOpen) {
         onBack()
@@ -180,15 +191,8 @@ fun VideoScreen(
         onDispose {
             viewModel.release()
             // 退出视频页时恢复默认方向（媒体库等页面保持竖屏/系统默认）
+            // M62：亮度直接写系统亮度设置，退出视频页后保持（与系统同步，不再还原窗口亮度）
             runCatching { findActivity(context)?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
-            // M61：还原进入视频页前的窗口亮度（亮度手势只作用于视频页）
-            runCatching {
-                hostActivity?.let { act ->
-                    val lp = act.window.attributes
-                    lp.screenBrightness = originalWindowBrightness
-                    act.window.attributes = lp
-                }
-            }
         }
     }
 
@@ -212,17 +216,17 @@ fun VideoScreen(
             // ① 单击=控制栏显隐；双击=暂停/继续；长按=临时 2.0x 倍速（松手由下面的观察器恢复）
             .pointerInput(Unit) {
                 detectTapGestures(
-                    // M61：任一设置/倍速/字幕面板打开时，画面上的单击/双击/长按全部让位，避免穿透
-                    onTap = { if (!showSettingsPanel && !showSpeedPanel && !showSubtitlePanel) controlsVisible = !controlsVisible },
+                    // M62：倍速抽屉/字幕面板打开时，画面上的单击/双击/长按全部让位，避免穿透
+                    onTap = { if (!showSpeedPanel && !showSubtitlePanel) controlsVisible = !controlsVisible },
                     onDoubleTap = {
-                        if (!showSettingsPanel && !showSpeedPanel && !showSubtitlePanel) {
+                        if (!showSpeedPanel && !showSubtitlePanel) {
                             viewModel.togglePause()
                             overlayText = if (viewModel.state.value.isPlaying) "暂停" else "播放"
                         }
                     },
                     onLongPress = { offset ->
                         // 长按进入倍速条：默认 2.0x，之后左右滑动按倍速条位置吸附到最近的 0.5x 档位
-                        if (!showSettingsPanel && !showSpeedPanel && !showSubtitlePanel) viewModel.beginBoost(2.0)
+                        if (!showSpeedPanel && !showSubtitlePanel) viewModel.beginBoost(2.0)
                     },
                 )
             }
@@ -262,15 +266,24 @@ fun VideoScreen(
                 }
             }
             .pointerInput(Unit) {
-                // M61：左半屏竖滑=亮度、右半屏竖滑=音量（各占一半，对称）；面板打开时不响应
+                // M62：左半屏竖滑=系统亮度（写 Settings.System.SCREEN_BRIGHTNESS，与系统同步）、
+                //      右半屏竖滑=系统媒体音量（AudioManager STREAM_MUSIC，0%–100%，不再出现 >100%）；面板打开时不响应
                 detectVerticalDragGestures(
                     onDragStart = { offset ->
-                        if (showSettingsPanel || showSpeedPanel || showSubtitlePanel) {
+                        if (showSpeedPanel || showSubtitlePanel) {
                             gesture.side = null
                         } else {
                             gesture.side = if (offset.x < size.width / 2f) "bright" else "vol"
-                            gesture.brightness = brightness
-                            gesture.volume = state.volume.toFloat()
+                            if (gesture.side == "bright") {
+                                // 起始值 = 系统当前亮度（0–255）；自动亮度改过也以最新值为准
+                                gesture.brightness = readSystemBrightness(context).toFloat()
+                                gesture.lastWrittenBrightness = -1
+                            } else {
+                                // 起始值 = 系统当前媒体音量步进 / 最大步进（与系统音量同步）
+                                gesture.volume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()
+                                gesture.volumeMax = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                                    .coerceAtLeast(1).toFloat()
+                            }
                         }
                     },
                     onDragEnd = {
@@ -286,20 +299,39 @@ fun VideoScreen(
                 ) { _, dy ->
                     when (gesture.side) {
                         "bright" -> {
-                            // 上滑变亮、下滑变暗（满屏高度 ≈ 100%）；亮度指示条显示在屏幕右侧
-                            val b = (gesture.brightness - dy / size.height).coerceIn(0.01f, 1f)
+                            // 上滑变亮、下滑变暗（满屏高度 = 0–255 全量程）。M62：写入系统亮度（需「修改系统设置」权限）
+                            if (!Settings.System.canWrite(context)) {
+                                if (!showBrightnessPermDialog) showBrightnessPermDialog = true
+                                return@detectVerticalDragGestures
+                            }
+                            val b = (gesture.brightness - dy / size.height * 255f).coerceIn(1f, 255f)
                             gesture.brightness = b
-                            brightness = b
-                            setWindowBrightness(context, b)
-                            brightnessIndicator = (b * 100f).roundToInt().coerceIn(1, 100)
+                            val bi = b.roundToInt().coerceIn(1, 255)
+                            if (bi != gesture.lastWrittenBrightness) {
+                                val wasAuto = runCatching {
+                                    Settings.System.getInt(
+                                        context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE,
+                                        Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL,
+                                    ) == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+                                }.getOrDefault(false)
+                                writeSystemBrightness(context, bi)
+                                gesture.lastWrittenBrightness = bi
+                                // 自动亮度下手动调亮度 → 已切换手动模式（与系统亮度条手动拖动一致），提示一次
+                                if (wasAuto) {
+                                    android.widget.Toast.makeText(context, "已切换为手动亮度（自动亮度已关闭）", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            brightnessIndicator = (bi * 100f / 255f).roundToInt().coerceIn(1, 100)
                             volumeIndicator = null
                         }
                         "vol" -> {
-                            // 上滑变大、下滑变小（0–130）；音量指示条显示在屏幕左侧（与右侧亮度条对称）
-                            val v = (gesture.volume - dy / size.height * 130f).coerceIn(0f, 130f)
+                            // 上滑变大、下滑变小：直接调系统媒体音量（STREAM_MUSIC 的 0..最大步进），指示条按步进换算百分比（最高 100%）
+                            val max = gesture.volumeMax.coerceAtLeast(1f)
+                            val v = (gesture.volume - dy / size.height * max).coerceIn(0f, max)
                             gesture.volume = v
-                            viewModel.setVolume(v.toDouble())
-                            volumeIndicator = v.roundToInt()
+                            val step = v.roundToInt().coerceIn(0, max.toInt())
+                            runCatching { audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, step, 0) }
+                            volumeIndicator = (step * 100f / max).roundToInt().coerceIn(0, 100)
                             brightnessIndicator = null
                         }
                     }
@@ -311,7 +343,7 @@ fun VideoScreen(
                     onDragStart = {
                         gesture.seek = 0f
                         gesture.seekStartMs = state.positionMs
-                        gesture.seekActive = !showSettingsPanel && !showSpeedPanel && !showSubtitlePanel
+                        gesture.seekActive = !showSpeedPanel && !showSubtitlePanel
                     },
                     onDragEnd = {
                         if (gesture.seekActive && abs(gesture.seek) > 20 && state.durationMs > 0) {
@@ -422,18 +454,19 @@ fun VideoScreen(
 
         // ---- M61：竖直滑动手势指示条（仿参考图：百分比在上 → 竖条（下段蓝色填充）→ 图标在下）----
         // 左半屏调亮度 → 指示条显示在屏幕右侧；右半屏调音量 → 指示条显示在屏幕左侧；两者左右对称。
+        // M62：指示条改小（宽 64dp、竖条 112dp 高）并整体下移，避开左上角标题（左侧音量条不再压住标题）
         brightnessIndicator?.let { pct ->
             VerticalAdjustIndicator(
                 percent = pct,
                 volume = false,
-                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 44.dp),
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 16.dp, top = 24.dp),
             )
         }
         volumeIndicator?.let { pct ->
             VerticalAdjustIndicator(
                 percent = pct,
                 volume = true,
-                modifier = Modifier.align(Alignment.CenterStart).padding(start = 44.dp),
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = 16.dp, top = 24.dp),
             )
         }
 
@@ -468,20 +501,54 @@ fun VideoScreen(
                         modifier = Modifier.weight(1f),
                     )
                 }
-                Box(Modifier.weight(1f))
+                // ---------- M62：右下角竖排两个图标（按参考图：月亮在上、循环方式在下，位于底部控制栏右缘上方）----------
+                Box(Modifier.fillMaxWidth().weight(1f)) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 10.dp, bottom = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        // 月亮图标：蓝光填充 = 已开启夜间模式（点按切换，持久化）
+                        IconButton(
+                            onClick = { viewModel.toggleNightMode() },
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.DarkMode,
+                                contentDescription = if (state.nightMode) "夜间模式：开" else "夜间模式：关",
+                                tint = if (state.nightMode) VideoAccent else Color.White,
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
+                        // 循环方式图标：图标随状态切换（不循环=Repeat 白 / 单个循环=RepeatOne 蓝 / 列表循环=Repeat 蓝 / 随机循环=Shuffle 蓝）
+                        IconButton(
+                            onClick = { viewModel.cycleLoopMode() },
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Icon(
+                                loopModeIcon(state.loopMode),
+                                contentDescription = "循环方式：${state.loopMode.label}",
+                                tint = if (state.loopMode == VideoLoopMode.OFF) Color.White else VideoAccent,
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
+                    }
+                }
                 // ---------- 底部控制栏（仿 B 站单行样式，透明无蒙层）----------
-                // 一行：[播放/暂停] [进度条] [00:00/00:00] [设置⚙] [横竖屏（固定最右）]
-                // 固定倍速 / 夜间模式 / 字幕收进 ⚙「视频设置」面板；±10s 快进倒退按钮与弹幕不要
+                // M62 按参考图布局：[播放/暂停] [进度条] [00:00/00:00] [设置⚙（留空占位，无功能）] [字幕] [倍速（直接显示当前倍速）] [横竖屏切换]
+                // 固定倍速 → 点击从右侧拉出抽屉（SpeedDrawer）；夜间模式 / 循环方式 → 右下角竖排图标；无 ±10s 按钮、无弹幕
                 Row(
                     Modifier.fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
+                        .padding(start = 4.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = { viewModel.togglePause() }) {
+                    IconButton(onClick = { viewModel.togglePause() }, modifier = Modifier.size(42.dp)) {
                         Icon(
                             if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            "播放/暂停", tint = Color.White, modifier = Modifier.size(34.dp),
+                            "播放/暂停", tint = Color.White, modifier = Modifier.size(32.dp),
                         )
                     }
                     VideoProgressBar(
@@ -491,7 +558,7 @@ fun VideoScreen(
                         onDragPreview = { targetMs -> seekPreviewMs = targetMs },
                         modifier = Modifier.weight(1f).height(40.dp),
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text(
                         "${formatBarTime(state.positionMs)}/${formatBarTime(state.durationMs)}",
                         color = Color.White,
@@ -500,24 +567,48 @@ fun VideoScreen(
                             shadow = Shadow(Color(0xB3000000), Offset(0f, 1.5f), 4f),
                         ),
                     )
-                    // 设置⚙：固定倍速 / 夜间模式 / 字幕 / 循环方式 都收在这里（M61：打开设置时视频自动暂停）
-                    IconButton(onClick = {
-                        showSpeedPanel = false
-                        showSubtitlePanel = false
-                        if (showSettingsPanel) {
-                            showSettingsPanel = false
-                        } else {
-                            if (viewModel.state.value.isPlaying) viewModel.togglePause()
-                            showSettingsPanel = true
-                        }
-                    }) {
+                    // 留空的设置 icon（M62：原设置项已全部抽到控制栏/抽屉；⚙ 按参考图保留为占位，暂无功能）
+                    IconButton(onClick = {}, modifier = Modifier.size(40.dp)) {
                         Icon(
                             Icons.Default.Settings,
-                            contentDescription = "视频设置",
-                            tint = if (showSettingsPanel) Color(0xFF7CC4FF) else Color.White,
+                            contentDescription = "设置（留空占位）",
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp),
                         )
                     }
-                    // 横竖屏切换：固定在控制栏最右侧
+                    // 字幕 icon：蓝色填充 = 字幕开启（字幕和月亮图标同理）；点按打开字幕面板（AI 识别 / 显示开关 / 删除）
+                    IconButton(
+                        onClick = { showSpeedPanel = false; showSubtitlePanel = true },
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.Subtitles,
+                            contentDescription = if (state.subtitleVisible) "字幕：开" else "字幕：关",
+                            tint = if (state.subtitleVisible) VideoAccent else Color.White,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                    // 倍速：具体倍速直接显示在原倍速 icon 的位置（当前固定倍速文本）；点击从右侧拉出倍速抽屉
+                    Box(
+                        modifier = Modifier
+                            .height(40.dp)
+                            .widthIn(min = 46.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showSubtitlePanel = false; showSpeedPanel = true }
+                            .padding(horizontal = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            formatFixedSpeed(state.speed.toFloat()),
+                            color = if (abs(state.speed - 1.0) > 0.001) VideoAccent else Color.White,
+                            maxLines = 1,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                shadow = Shadow(Color(0xB3000000), Offset(0f, 1.5f), 4f),
+                            ),
+                        )
+                    }
+                    // 横竖屏切换：固定在控制栏最右侧（整行右内边距 8dp，避开系统右缘手势区）
                     IconButton(
                         onClick = {
                             val activity = findActivity(context)
@@ -529,23 +620,25 @@ fun VideoScreen(
                             // 手动切换后不再按视频内容自动改方向（切到下一个视频时恢复自动）
                             viewModel.setAutoOrientation(false)
                         },
+                        modifier = Modifier.size(40.dp),
                     ) {
                         Icon(
                             Icons.Default.ScreenRotation,
                             contentDescription = if (isLandscape) "切换为竖屏" else "切换为横屏",
                             tint = Color.White,
+                            modifier = Modifier.size(24.dp),
                         )
                     }
                 }
             }
         }
 
-        // ---------- 底部面板共用的「点空白处关闭」遮罩（M61）----------
+        // ---------- 面板共用的「点空白处关闭」遮罩（M61/M62）----------
         // 面板打开时，遮罩盖住整屏（面板本体绘制在遮罩之上）：
-        // 点面板上方的空白处只关闭该面板，且遮罩拦截所有触摸，不再穿透到视频页触发单击/双击/横竖滑。
+        // 点空白处只关闭该面板，且遮罩拦截所有触摸，不再穿透到视频页触发单击/双击/横竖滑。
         val scrimInteraction = remember { MutableInteractionSource() }
 
-        // ---------- 字幕面板 ----------
+        // ---------- 字幕面板（底部弹出；由底部控制栏「字幕」icon 打开）----------
         if (showSubtitlePanel) {
             Box(
                 Modifier.fillMaxSize().background(Color(0x73000000)).clickable(
@@ -562,35 +655,54 @@ fun VideoScreen(
             )
         }
 
-        // ---------- 常规固定倍速面板 ----------
+        // ---------- 倍速抽屉（M62：点击倍速文字 → 从屏幕右侧滑出；选择后收回，或点左侧空白处收回）----------
         if (showSpeedPanel) {
             Box(
                 Modifier.fillMaxSize().background(Color(0x73000000)).clickable(
                     interactionSource = scrimInteraction, indication = null,
                 ) { showSpeedPanel = false },
             )
-            FixedSpeedPanel(
+        }
+        AnimatedVisibility(
+            visible = showSpeedPanel,
+            enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+            exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
+            modifier = Modifier.align(Alignment.CenterEnd),
+        ) {
+            SpeedDrawer(
                 current = state.speed.toFloat(),
-                onPick = { viewModel.setSpeed(it.toDouble()) },
-                onDismiss = { showSpeedPanel = false },
-                modifier = Modifier.align(Alignment.BottomCenter),
+                landscape = isLandscape,
+                onPick = { v ->
+                    viewModel.setSpeed(v.toDouble())
+                    showSpeedPanel = false
+                },
             )
         }
 
-        // ---------- 视频设置面板（⚙，M61 重做：无「视频设置」标题行；固定倍速/夜间模式/字幕/循环方式 多项同行）----------
-        if (showSettingsPanel) {
-            Box(
-                Modifier.fillMaxSize().background(Color(0x73000000)).clickable(
-                    interactionSource = scrimInteraction, indication = null,
-                ) { showSettingsPanel = false },
-            )
-            VideoSettingsPanel(
-                state = state,
-                onOpenSpeed = { showSettingsPanel = false; showSpeedPanel = true },
-                onToggleNightMode = { viewModel.setNightMode(it) },
-                onOpenSubtitles = { showSettingsPanel = false; showSubtitlePanel = true },
-                onCycleLoopMode = { viewModel.cycleLoopMode() },
-                modifier = Modifier.align(Alignment.BottomCenter),
+        // ---------- 亮度权限引导（M62：亮度手势写系统亮度，需「修改系统设置」权限）----------
+        if (showBrightnessPermDialog) {
+            AlertDialog(
+                onDismissRequest = { showBrightnessPermDialog = false },
+                title = { Text("需要「修改系统设置」权限") },
+                text = {
+                    Text("左半屏滑动调节的是系统亮度，需要允许 XPlayer「修改系统设置」。\n\n点「去授权」后在系统页面打开「允许修改系统设置」，返回视频页即可继续用左侧滑动调节系统亮度。")
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showBrightnessPermDialog = false
+                        runCatching {
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                                    Uri.parse("package:${context.packageName}"),
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    }) { Text("去授权") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showBrightnessPermDialog = false }) { Text("取消") }
+                },
             )
         }
     }
@@ -685,255 +797,65 @@ private fun VideoProgressBar(
     }
 }
 
-/**
- * 视频设置面板（控制栏 ⚙ 打开，M61 重做）：
- * - **去掉「视频设置」标题行与 × 关闭按钮**（按要求不显示头部信息）；点面板上方空白遮罩 / 返回键关闭；
- * - 设置项不再一项占一行：宽屏（横屏）一行 4 个 tile，窄屏（竖屏视频）一行 2 个：
- *   固定倍速 ｜ 夜间模式 ｜ 字幕 ｜ 循环方式（默认不循环 = 播完停在结尾/暂停）；
- * - 打开面板时视频已由 ⚙ 点击逻辑自动暂停（见 VideoScreen）。
- */
-@Composable
-private fun VideoSettingsPanel(
-    state: VideoUiState,
-    onOpenSpeed: () -> Unit,
-    onToggleNightMode: (Boolean) -> Unit,
-    onOpenSubtitles: () -> Unit,
-    onCycleLoopMode: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = Color(0xF216202B),
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-        tonalElevation = 3.dp,
-    ) {
-        BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 14.dp)) {
-            val wide = maxWidth >= 520.dp   // 横屏手机/平板：一行 4 项；竖屏窄屏：一行 2 项
-            val gap = 10.dp
-            Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-                if (wide) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                        SettingTile(Modifier.weight(1f), onOpenSpeed) {
-                            TileRow(Icons.Default.Speed, "固定倍速", active = abs(state.speed - 1.0) > 0.001, value = formatFixedSpeed(state.speed.toFloat()), arrow = true)
-                        }
-                        SettingTile(Modifier.weight(1f), { onToggleNightMode(!state.nightMode) }) {
-                            TileRow(
-                                Icons.Default.DarkMode, "夜间模式", active = state.nightMode, value = null, arrow = false,
-                                trailing = {
-                                    Switch(checked = state.nightMode, onCheckedChange = onToggleNightMode)
-                                },
-                            )
-                        }
-                        SettingTile(Modifier.weight(1f), onOpenSubtitles) {
-                            TileRow(
-                                Icons.Default.Subtitles, "字幕",
-                                active = state.subtitleVisible || state.subtitleCues.isNotEmpty(),
-                                value = if (state.subtitleCues.isNotEmpty()) "${state.subtitleCues.size} 行" else "AI 字幕",
-                                arrow = true,
-                            )
-                        }
-                        SettingTile(Modifier.weight(1f), onCycleLoopMode) {
-                            TileRow(
-                                Icons.Default.Repeat, "循环方式",
-                                active = state.loopMode != VideoLoopMode.OFF,
-                                value = state.loopMode.label,
-                            )
-                        }
-                    }
-                } else {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                        SettingTile(Modifier.weight(1f), onOpenSpeed) {
-                            TileRow(Icons.Default.Speed, "固定倍速", active = abs(state.speed - 1.0) > 0.001, value = formatFixedSpeed(state.speed.toFloat()), arrow = true, stacked = true)
-                        }
-                        SettingTile(Modifier.weight(1f), { onToggleNightMode(!state.nightMode) }) {
-                            TileRow(Icons.Default.DarkMode, "夜间模式", active = state.nightMode, value = if (state.nightMode) "开" else "关", stacked = true)
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                        SettingTile(Modifier.weight(1f), onOpenSubtitles) {
-                            TileRow(
-                                Icons.Default.Subtitles, "字幕",
-                                active = state.subtitleVisible || state.subtitleCues.isNotEmpty(),
-                                value = if (state.subtitleCues.isNotEmpty()) "${state.subtitleCues.size} 行" else "AI 字幕",
-                                arrow = true,
-                                stacked = true,
-                            )
-                        }
-                        SettingTile(Modifier.weight(1f), onCycleLoopMode) {
-                            TileRow(
-                                Icons.Default.Repeat, "循环方式",
-                                active = state.loopMode != VideoLoopMode.OFF,
-                                value = state.loopMode.label,
-                                stacked = true,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
+/** M62：高亮蓝（夜间模式/循环方式/字幕开启时的图标与倍速文字用） */
+private val VideoAccent = Color(0xFF7CC4FF)
 
-/** 设置面板里的单个设置项卡片（M61：多项同行，紧凑圆角卡片；点击整卡触发） */
-@Composable
-private fun SettingTile(
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-    content: @Composable () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = Color(0xFF223040),
-        tonalElevation = 0.dp,
-        modifier = modifier.height(62.dp),
-    ) {
-        Box(Modifier.fillMaxSize().padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
-            content()
-        }
-    }
-}
-
-/** 设置项卡片内容行：图标 + 名称 +（当前值 + 箭头）或（自定义尾部控件，如 Switch） */
-@Composable
-private fun TileRow(
-    icon: ImageVector,
-    label: String,
-    active: Boolean,
-    value: String? = null,
-    arrow: Boolean = false,
-    trailing: (@Composable () -> Unit)? = null,
-    /** 窄屏 2×2 卡片：名称/箭头一行、当前值另起一行（避免 4 字名称 + 4 字值在 ~160dp 卡片里被挤压截断） */
-    stacked: Boolean = false,
-) {
-    if (stacked) {
-        Column(verticalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Icon(
-                    icon, contentDescription = null,
-                    tint = if (active) Color(0xFF7CC4FF) else Color(0xFFE4EDF6),
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    label, color = Color(0xFFE4EDF6), style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1, modifier = Modifier.weight(1f),
-                )
-                if (arrow) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null,
-                        tint = Color(0xFF9FB3C8), modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-            if (value != null) {
-                Text(
-                    value,
-                    color = if (active) Color(0xFF7CC4FF) else Color(0xFF9FB3C8),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    modifier = Modifier.padding(start = 28.dp),
-                )
-            }
-        }
-        return
-    }
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        Icon(
-            icon, contentDescription = null,
-            tint = if (active) Color(0xFF7CC4FF) else Color(0xFFE4EDF6),
-            modifier = Modifier.size(22.dp),
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            label, color = Color(0xFFE4EDF6), style = MaterialTheme.typography.bodyMedium,
-            maxLines = 1, modifier = Modifier.weight(1f),
-        )
-        if (trailing != null) {
-            trailing()
-        } else if (value != null) {
-            Text(
-                value,
-                color = if (active) Color(0xFF7CC4FF) else Color(0xFF9FB3C8),
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-            )
-            if (arrow) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Color(0xFF9FB3C8), modifier = Modifier.size(20.dp))
-            }
-        }
-    }
+/** M62：循环方式图标 —— 不循环=Repeat（白） / 列表循环=Repeat（蓝） / 单个循环=RepeatOne（蓝） / 随机循环=Shuffle（蓝） */
+private fun loopModeIcon(mode: VideoLoopMode): ImageVector = when (mode) {
+    VideoLoopMode.OFF, VideoLoopMode.ALL -> Icons.Default.Repeat
+    VideoLoopMode.ONE -> Icons.Default.RepeatOne
+    VideoLoopMode.RANDOM -> Icons.Default.Shuffle
 }
 
 /**
- * 常规固定倍速面板：每 0.5x 一档共 8 档（0.5x–4.0x），选择后常驻生效并持久化；
- * 与长按临时倍速互不冲突：长按松手后恢复到此固定倍速。
+ * M62：倍速抽屉（从屏幕右侧滑出，仿参考图）：
+ * - 竖排 8 档固定倍速（0.5x–4.0x，每 0.5x 一档），当前倍速蓝色高亮，其余半透明浅色卡片；
+ * - 点选某档 → 立即生效并收回抽屉（onPick 内 setSpeed + 关闭）；点左侧空白遮罩 / 返回键也会收回；
+ * - 打开抽屉不暂停视频；打开期间画面手势全部让位；与长按临时倍速互不冲突（松手恢复此固定倍速）。
  */
 @Composable
-private fun FixedSpeedPanel(
+private fun SpeedDrawer(
     current: Float,
+    landscape: Boolean,
     onPick: (Float) -> Unit,
-    onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = Color(0xF216202B),
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-        tonalElevation = 3.dp,
+        modifier = modifier.fillMaxHeight().width(if (landscape) 270.dp else 236.dp),
+        color = Color(0xF2141B23),
+        tonalElevation = 0.dp,
+        shadowElevation = 8.dp,
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.Speed, contentDescription = null, tint = Color(0xFF7CC4FF), modifier = Modifier.size(22.dp))
-                Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("固定倍速", color = Color(0xFFE4EDF6), style = MaterialTheme.typography.titleMedium)
-                    Text("选中后一直按此倍速播放，重启应用仍保留", color = Color(0xFF9FB3C8), style = MaterialTheme.typography.bodySmall)
-                }
-                IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "关闭", tint = Color(0xFF9FB3C8)) }
-            }
-            Spacer(Modifier.height(12.dp))
-            // 8 档：4 列 x 2 行
+        Column(
+            modifier = Modifier
+                .fillMaxHeight()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = if (landscape) 6.dp else 20.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            val itemH = if (landscape) 33.dp else 52.dp
+            val gap = if (landscape) 2.dp else 8.dp
             val stops = VideoPlayerViewModel.FIXED_SPEED_STOPS
-            stops.chunked(4).forEach { row ->
-                Row(
-                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+            stops.forEachIndexed { i, v ->
+                val active = abs(v - current) < 0.01f
+                Surface(
+                    onClick = { onPick(v.toFloat()) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (active) VideoAccent else Color(0x2EFFFFFF),
+                    contentColor = if (active) Color(0xFF062033) else Color(0xFFEAF1F8),
+                    modifier = Modifier.fillMaxWidth().height(itemH),
                 ) {
-                    row.forEach { v ->
-                        val active = abs(v - current) < 0.01f
-                        Surface(
-                            onClick = { onPick(v.toFloat()) },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (active) Color(0xFF7CC4FF) else Color(0xFF223040),
-                            contentColor = if (active) Color(0xFF04263D) else Color(0xFFE4EDF6),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Box(Modifier.padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-                                Text(
-                                    formatFixedSpeed(v.toFloat()),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                )
-                            }
-                        }
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            formatFixedSpeed(v.toFloat()),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        )
                     }
                 }
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    if (abs(current - 1.0f) < 0.01f) "当前：原速 1.0x"
-                    else "当前：${formatFixedSpeed(current)}（长按画面可临时加速，松手恢复此倍速）",
-                    color = Color(0xFF9FB3C8),
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.weight(1f),
-                )
-                if (abs(current - 1.0f) >= 0.01f) {
-                    TextButton(onClick = { onPick(1.0f) }) { Text("恢复原速", color = Color(0xFF7CC4FF)) }
-                }
+                if (i != stops.lastIndex) Spacer(Modifier.height(gap))
             }
         }
     }
@@ -1244,9 +1166,14 @@ private fun BoostSpeedBar(
 /** 手势累计状态 */
 private class GestureState {
     var side: String? = null
-    var volume: Float = 100f
-    /** 亮度手势起始值（0.01–1），拖动中累计 */
-    var brightness: Float = 0.5f
+    /** 音量手势起始值（系统媒体音量步进 0–volumeMax），拖动中累计（M62） */
+    var volume: Float = 0f
+    /** 系统媒体音量最大步进（如 15） */
+    var volumeMax: Float = 15f
+    /** 亮度手势起始值（系统亮度 0–255），拖动中累计（M62） */
+    var brightness: Float = 128f
+    /** 最近一次写入系统的亮度整数值（避免同一整数重复写 Settings） */
+    var lastWrittenBrightness: Int = -1
     var seek: Float = 0f
     /** 横滑拖动开始时的播放位置（毫秒），用于拼出目标时间预览 */
     var seekStartMs: Long = 0L
@@ -1255,8 +1182,9 @@ private class GestureState {
 }
 
 /**
- * M61 竖直手势指示条（仿参考图）：顶部粗体百分比「66%」→ 中间竖向圆角条（灰色轨道，下段按比例蓝色填充）
+ * 竖直手势指示条（仿参考图）：顶部粗体百分比「66%」→ 中间竖向圆角条（灰色轨道，下段按比例蓝色填充）
  * → 底部图标（音量=扬声器，亮度=亮度图标）。半透明深色圆角底保证亮画面下可读。
+ * M62：整体缩小（宽 64dp、竖条 16×112dp、百分比 16sp、图标 20dp），并在 VideoScreen 中整体下移以避开顶部标题。
  */
 @Composable
 private fun VerticalAdjustIndicator(
@@ -1268,21 +1196,21 @@ private fun VerticalAdjustIndicator(
     val trackColor = Color(0xFF8A8A8A)
     Column(
         modifier = modifier
-            .width(84.dp)
-            .background(Color(0x99000000), RoundedCornerShape(18.dp))
-            .padding(vertical = 12.dp),
+            .width(64.dp)
+            .background(Color(0x99000000), RoundedCornerShape(16.dp))
+            .padding(vertical = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
             "${percent}%",
             color = Color.White,
-            fontSize = 22.sp,
+            fontSize = 16.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
         )
-        Spacer(Modifier.height(10.dp))
-        Canvas(Modifier.width(20.dp).height(168.dp)) {
-            val barW = 9.dp.toPx()
+        Spacer(Modifier.height(6.dp))
+        Canvas(Modifier.width(16.dp).height(112.dp)) {
+            val barW = 7.dp.toPx()
             val x = (size.width - barW) / 2f
             val h = size.height
             // 灰色底轨（整条圆角）
@@ -1304,38 +1232,37 @@ private fun VerticalAdjustIndicator(
                 )
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(6.dp))
         Icon(
             if (volume) Icons.Default.VolumeUp else Icons.Default.BrightnessMedium,
             contentDescription = null,
             tint = Color.White,
-            modifier = Modifier.size(26.dp),
+            modifier = Modifier.size(20.dp),
         )
     }
 }
 
-/** 读取进入视频页时的初始亮度：窗口已单独设置过则用它，否则取系统亮度（0–255 归一化），默认 50% */
-private fun readInitialBrightness(context: Context): Float {
-    val activity = findActivity(context)
-    val wb = activity?.window?.attributes?.screenBrightness ?: -1f
-    if (wb in 0.01f..1f) return wb
-    val sys = runCatching {
-        android.provider.Settings.System.getInt(context.contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS)
-    }.getOrDefault(128)
-    return (sys / 255f).coerceIn(0.01f, 1f)
-}
+/** M62：读取系统亮度（0–255，Settings.System.SCREEN_BRIGHTNESS）；亮度手势与系统亮度同步，以此为起点 */
+private fun readSystemBrightness(context: Context): Int =
+    runCatching {
+        Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS)
+    }.getOrDefault(128).coerceIn(1, 255)
 
-/** 设置当前 Activity 窗口亮度（0.01–1）；只影响本窗口，退出视频页时还原（见 DisposableEffect） */
-private fun setWindowBrightness(context: Context, value: Float) {
-    var ctx: Context = context
-    while (ctx is ContextWrapper) {
-        if (ctx is Activity) {
-            val lp = ctx.window.attributes
-            lp.screenBrightness = value.coerceIn(0.01f, 1f)
-            ctx.window.attributes = lp
-            return
+/**
+ * M62：写系统亮度（0–255，Settings.System.SCREEN_BRIGHTNESS）；需「修改系统设置」权限（Settings.System.canWrite）。
+ * 注意：系统处于「自动亮度」模式时，写 SCREEN_BRIGHTNESS 不会改变实际显示亮度（自动亮度优先，实测 vivo Android 16），
+ * 因此手动调亮度时先把亮度模式切到「手动」（与系统亮度条手动拖动行为一致），再写亮度值，保证与系统亮度真正同步且退出视频页后保持。
+ */
+private fun writeSystemBrightness(context: Context, value: Int) {
+    runCatching {
+        val cr = context.contentResolver
+        val mode = Settings.System.getInt(
+            cr, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+        )
+        if (mode == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC) {
+            Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
         }
-        ctx = ctx.baseContext
+        Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS, value.coerceIn(1, 255))
     }
 }
 
