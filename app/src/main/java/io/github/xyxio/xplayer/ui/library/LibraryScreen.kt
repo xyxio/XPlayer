@@ -947,6 +947,11 @@ private fun TrackRow(
     isAudioRow: Boolean = true,
     /** 列表序号（从 1 开始）；null = 不显示序号 */
     index: Int? = null,
+    /**
+     * M65：上次播放进度（0f–1f）；非 null 时在副信息下方显示细进度条
+     * （0f 只显示底轨；1f 满条；null 不显示，如播放单/歌单行）
+     */
+    progressFraction: Float? = null,
     /** 正在被拖动排序（背景高亮提示） */
     isDragging: Boolean = false,
     /** 多选模式：行首显示 Checkbox（替代序号），点击行 = 切换选中 */
@@ -1014,6 +1019,22 @@ private fun TrackRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+            }
+            if (progressFraction != null) {
+                // M65：上次播放进度条（底轨 + 已播放比例填充；0% 只显示底轨，100% 为满条）
+                val frac = progressFraction.coerceIn(0f, 1f)
+                Spacer(Modifier.height(6.dp))
+                Box(
+                    Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(2.5.dp))
+                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.22f)),
+                ) {
+                    if (frac > 0f) {
+                        Box(
+                            Modifier.fillMaxWidth(frac).fillMaxHeight().clip(RoundedCornerShape(2.5.dp))
+                                .background(MaterialTheme.colorScheme.primary),
+                        )
+                    }
                 }
             }
         }
@@ -2005,7 +2026,7 @@ private fun RecentVideosTab(
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
                 itemsIndexed(videos, key = { _, v -> v.id }) { i, video ->
-                    // M64：播放记录显示「看到哪了」——部分观看显示「看到 0:12」，看到结尾显示「已看完」；旧记录（无位置）不显示
+                    // M64/M65：播放记录显示「看到哪了」——进度条表示上次播放位置，右侧文字显示「看到 0:12」/「已看完」（旧记录无位置：空轨、不显示文字）
                     val dur = video.durationMs
                     val saved = video.lastPositionMs
                     val watched = if (dur > 0 && saved > 0) saved.coerceAtMost(dur) else 0L
@@ -2014,6 +2035,10 @@ private fun RecentVideosTab(
                         track = video,
                         videoDisplay = display,
                         isAudioRow = false,
+                        // M65：播放历史也显示视频序号（按当前列表顺序 1、2、3…）
+                        index = i + 1,
+                        // M65：上次播放位置用进度条表示 —— 填充比例 = 上次位置 / 时长（看完=满条；旧记录无位置=空轨）
+                        progressFraction = if (dur > 0) (saved.coerceIn(0L, dur).toFloat() / dur.toFloat()) else null,
                         onClick = { onPlay(videos, i) },
                         trailing = {
                             if (dur > 0 && saved > 0 && (finished || watched >= VideoPlayerViewModel.RESUME_MIN_MS)) {
