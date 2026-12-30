@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1~M65 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮、M31 视频显示设置、M32 视频行更多菜单+移出确认、M33 返回音乐侧逻辑修正、M34 横竖屏切换、M35 对称导航+文件夹添加、M36 自动横竖屏+状态栏避让+空态精简、M37 视频控制栏单行透明重做、M38 视频播放页返回键修复、M39 导入按名称排序+拖拽落位重做、M40 批量多选操作、M41 视频标题取真实文件名、M42 AI 字幕引擎改进、M43 歌词文件夹与音乐设置抽屉+UI 微调、M44 左侧滑出抽屉重做、M45 精简（只认 .lrc、去提示文字）、M46 抽屉单页化、M47 拉出触发范围放宽到全页右滑、M48 抽屉设置页极简化、M49 去头部色块横幅、M50 去数量+移除确认弹窗、M51 遮罩左滑关闭、M52 拖拽双向对称+去遮罩水波纹、M53 修复全页手势拦截点击+真机补充我的华语歌词、M54 抽屉去音乐大标题+两级分隔线、M55 抽屉去头部只留滑动开合、M56 图标列对齐+迷你条四键+右缘收紧、M57 通知栏媒体控件加「循环方式」按钮、M58 锁屏媒体卡片、M59 播放页编辑标签入口、M60 标签编辑只留歌名/歌手、M61 视频手势与设置面板重做、M62 视频音量/亮度与系统同步+控制栏图标化+倍速抽屉+随机循环（最终版 12:10:45 真机复测通过）、M63 视频播放单序号、M64 视频播放进度记录+续播+最近播放进度显示（含扫描保留播放记录修复）、M65 播放历史序号+进度条 均真机验证）· 最后更新 2026-12-29
+> 状态：M1~M66 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮、M31 视频显示设置、M32 视频行更多菜单+移出确认、M33 返回音乐侧逻辑修正、M34 横竖屏切换、M35 对称导航+文件夹添加、M36 自动横竖屏+状态栏避让+空态精简、M37 视频控制栏单行透明重做、M38 视频播放页返回键修复、M39 导入按名称排序+拖拽落位重做、M40 批量多选操作、M41 视频标题取真实文件名、M42 AI 字幕引擎改进、M43 歌词文件夹与音乐设置抽屉+UI 微调、M44 左侧滑出抽屉重做、M45 精简（只认 .lrc、去提示文字）、M46 抽屉单页化、M47 拉出触发范围放宽到全页右滑、M48 抽屉设置页极简化、M49 去头部色块横幅、M50 去数量+移除确认弹窗、M51 遮罩左滑关闭、M52 拖拽双向对称+去遮罩水波纹、M53 修复全页手势拦截点击+真机补充我的华语歌词、M54 抽屉去音乐大标题+两级分隔线、M55 抽屉去头部只留滑动开合、M56 图标列对齐+迷你条四键+右缘收紧、M57 通知栏媒体控件加「循环方式」按钮、M58 锁屏媒体卡片、M59 播放页编辑标签入口、M60 标签编辑只留歌名/歌手、M61 视频手势与设置面板重做、M62 视频音量/亮度与系统同步+控制栏图标化+倍速抽屉+随机循环（最终版 12:10:45 真机复测通过）、M63 视频播放单序号、M64 视频播放进度记录+续播+最近播放进度显示（含扫描保留播放记录修复）、M65 播放历史序号+进度条、M66 系统默认音乐/视频播放器+外部文件打开（冷启动） 均真机验证）· 最后更新 2026-12-30
 
 ## 1. 目标与边界
 
@@ -561,3 +561,34 @@ MediaTrack.coverPath  String?  // 内嵌封面缓存绝对路径（filesDir/cove
     - 测试数据还原：`am force-stop` 后定向 SQL `UPDATE media_track SET playCount=0,lastPlayedAt=0,lastPositionMs=0 WHERE id=1000070726`、`UPDATE media_track SET playCount=3,lastPlayedAt=1798532012495,lastPositionMs=0 WHERE id=1000072210` → 行恢复基线；`media_track=1198`、`playlist=2`、`playlist_song=49`、`lastPositionMs>0` 行数=0、`integrity_check=ok`；重启 App（扫描）后两行保持；「最近播放」回到 1 条（`m65_recent_final.png`：序号 1、空进度条、无文字）；`files/covers/` 6 个、`shared_prefs/xplayer_video.xml` 仍 night=false/loop=OFF；无 FATAL 日志；App 留在视频根页 ✅。
   - 备份：`C:\Users\ADXYX\.dsh\备份\通用\xplayer-m65-history-progress-index-20261229\`（改前 LibraryScreen.kt、README.md、DESIGN.md）；交付 APK：`XPlayer-debug-20261229-m65.apk`（手机已安装 16:41:36 最终版）。
   - 备注：旧记录（M64 之前产生的历史）`lastPositionMs=0`，只能显示空轨（0%）；播放一次后即按实际位置填充。进度条只加在「最近播放」；播放单/歌单行仍只有序号、无进度条（如需也加可再加）。
+- **M66 设为系统默认「音乐 / 视频播放器」+ 外部文件「打开方式」自动播放**：
+  - 用户需求：「帮我把xplayer设置为手机的音乐和视频播放器的默认应用呗」。
+  - 现状：`AndroidManifest.xml` 的 `MainActivity` 只有启动器 intent-filter（`android.intent.action.MAIN` + `android.intent.category.LAUNCHER`），没有任何「打开音/视频文件」的 VIEW filter → vivo「默认应用」候选列表里不会出现 XPlayer；App 也没有收到外部 intent 后播放的逻辑。
+  - 实现：
+    - `app/src/main/AndroidManifest.xml`：`MainActivity` 增加两个 intent-filter：
+      ```
+      <intent-filter><action android:name="android.intent.action.VIEW" /><category android:name="android.intent.category.DEFAULT" /><data android:mimeType="audio/*" /></intent-filter>
+      <intent-filter><action android:name="android.intent.action.VIEW" /><category android:name="android.intent.category.DEFAULT" /><data android:mimeType="video/*" /></intent-filter>
+      ```
+      关键教训：第一版 data 写成 `<data android:mimeType="audio/*" android:scheme="content://" />`，编译/安装都成功、`dumpsys package` 也显示 `Full MIME Types: audio/*、video/*；Action VIEW；Category DEFAULT；Scheme content://`，但 vivo「默认应用 → 音乐」候选列表（滚动到底）没有 XPlayer。去掉 `android:scheme`（只限 mimeType）重新编译安装后，候选列表底部出现 **XPlayer** → 说明系统/厂商的默认应用解析按「不带 URI 的 action+type」查询，限定 scheme 的 filter 匹配不上。最终清单只留 mimeType。
+    - `MainActivity.kt`（M66 外部文件播放）：
+      - 新增 import：`android.app.Activity`、`android.content.Context`、`android.content.ContextWrapper`、`android.net.Uri`、`android.util.Log`、`io.github.xyxio.xplayer.data.db.MediaTrack`；helper `findHostActivity(context): android.app.Activity?`（沿 ContextWrapper 链找 Activity）。
+      - 读取外部 intent：`findHostActivity(context)?.intent`（自研 API，已有 `action` / `data` / `type` 属性；先编译试探验证），JS 之前用 `Log.d("XPlayerM66", ...)` 打出 `action=android.intent.action.VIEW data=content://test/foo.mp3 type=audio/mp3` 确认。
+      - `LaunchedEffect(Unit) { while (true) { ... kotlinx.coroutines.delay(700) } }`：取 `intent`，仅当 `"" + action == "android.intent.action.VIEW"` 且 `data` 非空、且 data 与上次处理的不同（`externalLastData`）时处理：
+        - `mime = "" + it.type`；`isAudio = externalIsAudio(mime, data)`：mime 以 `audio/` 开头 → 音频；`video/` → 视频；都没有则按扩展名（substringAfterLast('.')）判断（mp3/wav/flac/aac/ogg/m4a/opos/wma/amr/mka/3gp/mp2/mid → 音频，其他 → 视频）。
+        - `storeId = externalMediaStoreId(data)`：data 以 `content://media/external/` 开头且末段是数字（如 `content://media/external/video/media/1000070726`）→ 用 `runCatching { repo.track(storeId) }` 查库取真实 `title` / `artist` / `durationMs`；否则 `externalFileTitle(data)`（URI 末段 decode、去扩展名；为空用「外部文件」）。
+        - 构造**临时 MediaTrack**（`id = EXTERNAL_TRACK_ID = -900001L`，不写库；`kind = AUDIO/VIDEO`，`contentUri = dataStr`，`mimeType = mime`，title/duration 来自上面）：
+          - 音频 → `playerVm.playQueue(listOf(track), 0)`（`PlayerViewModel` 的 URI 选取逻辑 `!t.contentUri.isNullOrEmpty() -> android.net.Uri.parse(t.contentUri)`，直接播外部 URI；`repo.bumpPlay(-900001)` 无行无影响，歌词查无）。
+          - 视频 → `videoVm.play(listOf(track), 0); showVideo = true`（`uriToMpvPath` 用 `contentResolver.openFileDescriptor(uri, "r")` → `fd://N` 播放；`recent`/`最近播放`不写）。
+      - 附：`externalMediaStoreId`、`externalIsAudio`、`externalFileExt`、`externalFileTitle` 四个 helper；`EXTERNAL_TRACK_ID` 常量。
+    - 说明：编译坑 —— KDoc 注释中写 `（audio/* / video/*）` 会因 Kotlin 嵌套块注释 `/*` 导致 "Unclosed comment"（已改写成“audio 或 video 前缀”）。
+  - 真机实测（iQOO V2352GA，Android 16；装机：22:30:16 首版带 scheme；22:51:26 / 22:57:24 去掉 scheme；23:02:08 外部播放首版；23:06:03 轮询+标题查库最终版）：
+    - **vivo 默认应用页**（`设置 → 应用 → 默认应用`，`com.vivo.permissionmanager/.activity.DefaultAppSettingCloneActivity`）：原「音乐：APlayer」「视频：MX 播放器」。
+    - **候选列表出现 XPlayer**：去 scheme 前滚到底无 XPlayer；去 scheme 后重新进「默认应用 → 音乐」，候选弹窗（`DefaultAppResolveActivity`，列表底：MX 播放器 … WPS Office、**XPlayer**）出现 XPlayer（`m66_tools/l2_s2.xml`、`after_tap_xplayer.png`）。
+    - **设为默认成功**：点 XPlayer 的单选框后返回默认应用页，显示 **「音乐：XPlayer」「视频：XPlayer」**（`m66_default_app_result.png`）✅（两项都改了；原 APlayer/MX 被替换）。
+    - **外部音频 intent（冷启动）**：`am force-stop` 后 `am start -n …MainActivity -a android.intent.action.VIEW -d "content://com.android.providers.media.documents/document/audio%3A1000103761" -t audio/mp3` → 日志 `XPlayerM66: external play: audio=true mime=audio/mp3 data=…`；`dumpsys media_session` → `state=PLAYING(3)`, metadata description=`audio:1000103761`；App 在前台，媒体会话在播外部音轨 ✅（`m66_tools/ext_audio_home.png`）。
+    - **外部视频 intent（冷启动）**：`-d "content://media/external/video/media/1000070726" -t video/mp4` → 打开横屏视频播放页并在播（`m66_tools/ext_video_open.png`：00:03/00:42、进度条、播放键 ⏸）；最终版日志 `external play: audio=false mime=video/mp4 title=爱如潮水(电) data=…` —— 标题已正确取库「爱如潮水(电)」而非 URI 数字 id ✅。
+    - **已在前台时再次收到外部文件 intent（限制）**：在视频播放页时再 `am start … -a VIEW -d …audio… -t audio/mp3`，系统提示 `Warning: Activity not started, intent has been delivered to currently running top-most instance.`；`activity.intent` 仍是旧 intent，轮询未检测到新 data（无新 `XPlayerM66` 日志、媒体会话变 NONE）→ **未自动切播**。框架有 `androidx.core.app.OnNewIntentProvider.addOnNewIntentListener(Consumer<Intent>)` / `removeOnNewIntentListener`（core-1.18.0 字节码可见），后续可接它实现「已在运行时再点开另一文件」。
+    - **数据核对**：外部播放使用临时 id -900001，不写库：测试后 `media_track=1198`、`playlist=2`、`playlist_song=49`、两条记录 `1000070726|爱如潮水(电)|0|0|0`、`1000072210|爱我还是他（电）|3|1798532012495|0` 与测试前一致；无负 id 视频行；`files/covers/` 6 个；`shared_prefs/xplayer_video.xml` 未变。已 `am force-stop` XPlayer，手机停在 vivo「默认应用」页（音乐/视频均 XPlayer）。
+  - 备注/后续：① 已在运行时再点开文件自动切播（接 `OnNewIntentProvider`）；② 从文件管理器用其他 App 提供的临时 URI（含 grant 权限）实际点开未逐一测（真机只用 MediaStore content URI 与上传歌曲 content URI 验证）；③ 外部播放的临时曲目不出现在「最近播放」/曲库（未写库，符合「不改用户数据」原则）。
+  - 备份：`C:\Users\ADXYX\.dsh\备份\通用\xplayer-m66-default-player-20261230\`（改前 AndroidManifest.xml、MainActivity.kt、README.md、DESIGN.md）；交付 APK：`XPlayer-debug-20261230-m66.apk`（手机已安装 23:06:03 最终版）。
