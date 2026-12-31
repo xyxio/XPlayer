@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -491,14 +492,23 @@ fun VideoScreen(
         if (controlsVisible) {
             Column(Modifier.fillMaxSize()) {
                 // ---------- 顶栏（透明无蒙层）：返回 + 标题 ----------
+                // M68：标题行整体上提（用户反馈视频标题行离顶部太远）——
+                // 顶部内边距 = 状态栏高度 - 10dp（不再用 statusBarsPadding 全额），并把返回 IconButton
+                // 由默认 48dp 收紧到 40dp，使标题行更贴近状态栏（状态栏时钟/信号/电量图标不被遮挡）。
+                val statusTopForTitle = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                val titleBarTopPad = (statusTopForTitle - 10.dp).coerceAtLeast(0.dp)
                 Row(
                     Modifier.fillMaxWidth()
-                        // 顶栏避让系统状态栏（时间/信号/电量图标），避免重叠
-                        .statusBarsPadding()
+                        .padding(top = titleBarTopPad)
                         .padding(end = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White) }
+                    IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            "返回", tint = Color.White, modifier = Modifier.size(24.dp),
+                        )
+                    }
                     Text(
                         state.title,
                         color = Color.White,
