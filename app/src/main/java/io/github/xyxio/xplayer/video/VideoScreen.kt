@@ -7,6 +7,7 @@ import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.media.AudioManager
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.Settings
 import android.view.SurfaceHolder
@@ -18,6 +19,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -35,6 +37,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -84,6 +87,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,26 +96,33 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.xyxio.xplayer.ui.formatDuration
 import io.github.xyxio.xplayer.video.asr.AsrState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import java.util.Locale
@@ -124,7 +135,10 @@ import java.util.Locale
  * **右半屏竖滑=系统媒体音量**（上滑变大/下滑变小，调系统 STREAM_MUSIC 音量步进，指示条最高 100%；指示条显示在屏幕**左侧**，与亮度条左右对称）；
  * 指示条样式（M61，仿参考图）：顶部百分比 → 中间竖向圆角条（灰色轨道、下段蓝色填充）→ 底部图标；
  * M62：指示条缩小并下移（宽 64dp / 竖条高 112dp），避开左上角标题（音量条不再压住标题）。
- * 横滑画面或拖动底部进度条=seek：拖动中画面中央显示仿图样式的大号时间「当前时间」+ 下一行「[-剩余时间]」。
+ * 横滑画面或拖动底部进度条=seek：M69 起不再在画面中央显示大号时间/剩余时间，改为仿参考图逻辑——
+ * 拖动中进度条上方浮出「画面缩略预览 + 目标时间」卡片（预览时间伴随预览画面），进度条上标出
+ * 「拖动前点」（白色空心圆环=原位置）与「拖动后点」（蓝色实心圆点=目标位置）；右侧时间文本保持显示原播放时间
+ * （不随拖动变化）；松手后跳转到目标位置。
  * 控制栏（M62 按参考图把设置项全部抽出，**透明无蒙层**）：
  * 底部一行 = 播放/暂停 + 可拖动进度条 + 时间 + 设置⚙（留空占位，无功能）+ 字幕 icon + 倍速（直接显示当前倍速，如 1.0x）+ 横竖屏切换；
  * 右下角竖排 = 月亮 icon（夜间模式，蓝光填充=开）+ 循环方式 icon（不循环 Repeat 白 / 单个循环 RepeatOne 蓝 / 列表循环 Repeat 蓝 / 随机循环 Shuffle 蓝）；
@@ -157,8 +171,17 @@ fun VideoScreen(
     /** 亮度/音量指示条显示值（null=不显示）；百分比（音量 = 系统 STREAM_MUSIC 当前步进 / 最大步进） */
     var brightnessIndicator by remember { mutableStateOf<Int?>(null) }
     var volumeIndicator by remember { mutableStateOf<Int?>(null) }
-    /** 进度拖动预览的目标时间（毫秒，null=未在拖动）；显示大号当前时间 + [-剩余] */
+    // ---- M69：拖动进度预览（替代 M61 的画面中央大号时间）----
+    /** 拖动目标时间（毫秒，null=未在拖动）：预览卡片上的目标时间 + 进度条「拖动后点」 */
     var seekPreviewMs by remember { mutableStateOf<Long?>(null) }
+    /** 拖动前位置（毫秒，null=未在拖动）：进度条「拖动前点」+ 拖动中已播放段仍按原位置填充 */
+    var seekPreviewStartMs by remember { mutableStateOf<Long?>(null) }
+    /** 进度条几何（屏幕坐标）：预览卡片据此浮在目标点正上方 */
+    val seekBarGeo = remember { SeekBarGeo() }
+    /** 当前视频 Uri（取拖动预览帧） */
+    val previewUri = remember(state.hasMedia, state.index, state.title) {
+        if (state.hasMedia) viewModel.currentVideoUri() else null
+    }
     /** 亮度手势缺少「修改系统设置」权限时弹窗引导授权（M62） */
     var showBrightnessPermDialog by remember { mutableStateOf(false) }
 
@@ -346,27 +369,44 @@ fun VideoScreen(
                 }
             }
             .pointerInput(Unit) {
-                // 横滑=拖动进度（M61：拖动中显示仿图样式的大号「目标时间 + [-剩余]」预览；面板打开时不响应）
+                // 横滑=拖动进度（M69：拖动中在进度条上方浮出「画面缩略预览 + 目标时间」卡片，进度条上标拖动前/后两点；
+                // 不再显示画面中央大号时间；右侧时间文本保持原播放时间；面板打开时不响应）
                 detectHorizontalDragGestures(
                     onDragStart = {
                         gesture.seek = 0f
                         gesture.seekStartMs = state.positionMs
                         gesture.seekActive = !showSpeedPanel && !showSubtitlePanel
+                        if (gesture.seekActive) {
+                            // 拖动时让底部进度条露出来（双点标记要画在进度条上）
+                            controlsVisible = true
+                            seekPreviewStartMs = state.positionMs
+                        }
                     },
                     onDragEnd = {
-                        if (gesture.seekActive && abs(gesture.seek) > 20 && state.durationMs > 0) {
-                            val seconds =
-                                (gesture.seek / size.width * state.durationMs / 1000.0 * 2).toInt()
-                            viewModel.seekBy(seconds.toDouble())
+                        val dur = state.durationMs
+                        val target = seekPreviewMs
+                        if (gesture.seekActive && abs(gesture.seek) > 20 && dur > 0) {
+                            if (target != null) {
+                                // M69：松手按「绝对目标位置」跳转，与预览卡片 / 拖动后点一致；
+                                // 旧实现用相对 seekBy(seconds) —— 播放中拖动时，拖动期间播放仍在前进，
+                                // 落点会比预览多走「拖动时长」那一段；改为绝对 seek 后落点 = 预览目标。
+                                viewModel.seekToFraction((target.toFloat() / dur.toFloat()).coerceIn(0f, 1f))
+                            } else {
+                                val seconds =
+                                    (gesture.seek / size.width * dur / 1000.0 * 2).toInt()
+                                viewModel.seekBy(seconds.toDouble())
+                            }
                         }
                         gesture.seek = 0f
                         gesture.seekActive = false
                         seekPreviewMs = null
+                        seekPreviewStartMs = null
                     },
                     onDragCancel = {
                         gesture.seek = 0f
                         gesture.seekActive = false
                         seekPreviewMs = null
+                        seekPreviewStartMs = null
                     },
                 ) { _, dragAmount ->
                     if (!gesture.seekActive) return@detectHorizontalDragGestures
@@ -430,33 +470,38 @@ fun VideoScreen(
             )
         }
 
-        // ---- M61：进度拖动时的大号时间提示（仿参考图：上行大号当前时间「12:44」，下行「[-00:09]」剩余时间）----
+        // ---- M69：拖动进度预览卡片（仿参考图逻辑，不套用其配色）----
+        // 不再在画面中央显示大号「当前时间 + [-剩余]」；改为在进度条上方、随目标点横向浮出
+        // 「圆角视频缩略画面（目标时间处的帧）+ 画面底部居中的目标时间」卡片；
+        // 进度条上同时显示「拖动前点」（白环）和「拖动后点」（蓝点）；右侧时间文本保持显示原时间。
         seekPreviewMs?.let { target ->
             val dur = state.durationMs
-            val remain = (dur - target).coerceAtLeast(0L)
-            Column(
-                modifier = Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    formatBarTime(target),
-                    color = Color.White,
-                    style = TextStyle(
-                        fontSize = 56.sp,
-                        fontWeight = FontWeight.Bold,
-                        shadow = Shadow(Color(0xCC000000), Offset(0f, 2f), 10f),
-                    ),
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    "[-${formatBarTime(remain)}]",
-                    color = Color.White,
-                    style = TextStyle(
-                        fontSize = 34.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        shadow = Shadow(Color(0xCC000000), Offset(0f, 2f), 8f),
-                    ),
-                )
+            if (dur > 0) {
+                val density = LocalDensity.current
+                val frac = (target.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                val dotR = with(density) { 4.5.dp.toPx() }
+                val barLeft = seekBarGeo.left
+                val barW = seekBarGeo.width
+                val barTop = seekBarGeo.top
+                val usable = (barW - 2f * dotR).coerceAtLeast(1f)
+                val targetX = barLeft + dotR + usable * frac
+                val screenW = with(density) { maxWidth.toPx() }
+                val cardWpx = with(density) { SEEK_CARD_W.toPx() }
+                val cardHpx = with(density) { SEEK_CARD_H.toPx() }
+                val gapPx = with(density) { 10.dp.toPx() }
+                val marginPx = with(density) { 8.dp.toPx() }
+                // 右侧留出竖排月亮/循环图标的列宽，卡片不遮住它们
+                val reservedRight = with(density) { 56.dp.toPx() }
+                val maxLeft = (screenW - reservedRight - marginPx - cardWpx).coerceAtLeast(marginPx)
+                val leftPx = (targetX - cardWpx / 2f).coerceIn(marginPx, maxLeft)
+                val topPx = (barTop - gapPx - cardHpx).coerceAtLeast(marginPx)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .offset { IntOffset(leftPx.roundToInt(), topPx.roundToInt()) },
+                ) {
+                    SeekPreviewCard(uri = previewUri, targetMs = target)
+                }
             }
         }
 
@@ -573,7 +618,13 @@ fun VideoScreen(
                         positionMs = state.positionMs,
                         durationMs = state.durationMs,
                         onSeek = { fraction -> viewModel.seekToFraction(fraction) },
-                        onDragPreview = { targetMs -> seekPreviewMs = targetMs },
+                        onDragPreview = { targetMs, startMs ->
+                            seekPreviewMs = targetMs
+                            seekPreviewStartMs = startMs
+                        },
+                        dragTargetMs = seekPreviewMs,
+                        dragStartMs = seekPreviewStartMs,
+                        geo = seekBarGeo,
                         modifier = Modifier.weight(1f).height(40.dp),
                     )
                     Spacer(Modifier.width(6.dp))
@@ -740,23 +791,116 @@ private fun formatBarTime(ms: Long): String {
 /** 固定倍速显示：1.0 -> "1.0x" */
 private fun formatFixedSpeed(v: Float): String = String.format(Locale.US, "%.1fx", v)
 
+/** M69：拖动进度预览卡片的尺寸（见 SeekPreviewCard） */
+private val SEEK_CARD_W = 200.dp
+private val SEEK_CARD_H = 112.dp
+
+/** M69：进度条几何（屏幕坐标），用于把拖动预览卡片定位到目标点正上方 */
+private class SeekBarGeo {
+    var left = 0f
+    var top = 0f
+    var width = 1f
+    var height = 1f
+}
+
+/**
+ * M69：拖动进度预览卡片（仿参考图逻辑，不套用其配色）：
+ * 圆角视频缩略帧（目标时间处）+ 画面底部居中的目标时间文字（如 00:03）。
+ * 由 VideoScreen 定位在进度条上方、随目标点横向移动；目标时间只在这里显示（不再显示中央大号时间 / [-剩余]）。
+ */
+@Composable
+private fun SeekPreviewCard(
+    uri: Uri?,
+    targetMs: Long,
+) {
+    val context = LocalContext.current
+    var frame by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(uri, targetMs) {
+        if (uri == null) {
+            frame = null
+            return@LaunchedEffect
+        }
+        val bmp = withContext(Dispatchers.IO) {
+            runCatching {
+                val mmr = MediaMetadataRetriever()
+                try {
+                    mmr.setDataSource(context, uri)
+                    mmr.getFrameAtTime(targetMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                } finally {
+                    runCatching { mmr.release() }
+                }
+            }.getOrNull()
+        }
+        frame = bmp?.asImageBitmap()
+    }
+    Box(
+        modifier = Modifier
+            .size(SEEK_CARD_W, SEEK_CARD_H)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xCC000000)),
+    ) {
+        frame?.let { img ->
+            Image(
+                bitmap = img,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        // 画面底部居中的目标时间（预览时间伴随预览画面）
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 6.dp)
+                .background(Color(0x99000000), RoundedCornerShape(4.dp))
+                .padding(horizontal = 6.dp, vertical = 1.dp),
+        ) {
+            Text(
+                formatBarTime(targetMs),
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
 /**
  * 视频进度条（仿 B 站控制栏细线样式）：透明底、半透明白色细轨道 + 白色已播放段 + 白色小圆点滑块；
  * 支持点击任意位置跳转、按住水平拖动（松手时跳转到对应位置）。
+ * M69：拖动中不再把滑块移到目标位置，而是保留原位置并画两个点 —— 「拖动前点」（白色空心圆环，原位置）
+ * 与「拖动后点」（蓝色实心圆点，目标位置）；已播放段仍按拖动前（原）位置填充，右侧时间文本也不变；
+ * 目标时间与画面缩略图由上层 SeekPreviewCard 显示。拖动状态由上层 seekPreviewMs/seekPreviewStartMs 传入，
+ * 因此画面横滑（不按进度条）时进度条上同样显示双点。
  */
 @Composable
 private fun VideoProgressBar(
     positionMs: Long,
     durationMs: Long,
     onSeek: (Float) -> Unit,
-    onDragPreview: (Long?) -> Unit = {},
+    onDragPreview: (targetMs: Long?, startMs: Long?) -> Unit = { _, _ -> },
+    dragTargetMs: Long? = null,
+    dragStartMs: Long? = null,
+    geo: SeekBarGeo? = null,
     modifier: Modifier = Modifier,
 ) {
-    var dragFraction by remember { mutableStateOf<Float?>(null) }
+    var dragTargetFraction by remember { mutableStateOf<Float?>(null) }
+    val curPos by rememberUpdatedState(positionMs)
     val realFraction = if (durationMs > 0) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-    val fraction = dragFraction ?: realFraction
+    fun fracOf(ms: Long): Float = if (durationMs > 0) (ms.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val targetFraction = dragTargetMs?.let { fracOf(it) }
+    val startFraction = dragStartMs?.let { fracOf(it) }
     Box(
         modifier = modifier
+            .onGloballyPositioned { coords ->
+                val g = geo ?: return@onGloballyPositioned
+                val pos = coords.positionInRoot()
+                g.left = pos.x
+                g.top = pos.y
+                g.width = coords.size.width.toFloat()
+                g.height = coords.size.height.toFloat()
+            }
             .pointerInput(durationMs) {
                 if (durationMs <= 0) return@pointerInput
                 detectTapGestures { offset ->
@@ -768,23 +912,23 @@ private fun VideoProgressBar(
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         val f = (offset.x / size.width).coerceIn(0f, 1f)
-                        dragFraction = f
-                        // M61：拖动进度条时，画面中央显示大号「目标时间 + [-剩余]」预览
-                        onDragPreview((f * durationMs).toLong())
+                        dragTargetFraction = f
+                        // M69：目标位置 + 拖动前位置（当前播放位置）交给上层 → 预览卡片与双点
+                        onDragPreview((f * durationMs).toLong(), curPos)
                     },
                     onDragEnd = {
-                        dragFraction?.let { onSeek(it) }
-                        dragFraction = null
-                        onDragPreview(null)
+                        dragTargetFraction?.let { onSeek(it) }
+                        dragTargetFraction = null
+                        onDragPreview(null, null)
                     },
                     onDragCancel = {
-                        dragFraction = null
-                        onDragPreview(null)
+                        dragTargetFraction = null
+                        onDragPreview(null, null)
                     },
                 ) { change, _ ->
                     val f = (change.position.x / size.width).coerceIn(0f, 1f)
-                    dragFraction = f
-                    onDragPreview((f * durationMs).toLong())
+                    dragTargetFraction = f
+                    onDragPreview((f * durationMs).toLong(), curPos)
                     change.consume()
                 }
             },
@@ -794,7 +938,7 @@ private fun VideoProgressBar(
             val trackH = 3.dp.toPx()
             val dotR = 4.5.dp.toPx()
             val maxX = (size.width - dotR).coerceAtLeast(dotR)
-            val x = dotR + (maxX - dotR) * fraction
+            fun px(f: Float): Float = dotR + (maxX - dotR) * f.coerceIn(0f, 1f)
             // 底轨（半透明白）
             drawRoundRect(
                 color = Color(0x66FFFFFF),
@@ -802,15 +946,35 @@ private fun VideoProgressBar(
                 size = Size(size.width, trackH),
                 cornerRadius = CornerRadius(trackH / 2f, trackH / 2f),
             )
-            // 已播放（白）
-            drawRoundRect(
-                color = Color.White,
-                topLeft = Offset(0f, cy - trackH / 2f),
-                size = Size(x, trackH),
-                cornerRadius = CornerRadius(trackH / 2f, trackH / 2f),
-            )
-            // 小圆点滑块
-            drawCircle(color = Color.White, radius = dotR, center = Offset(x, cy))
+            if (targetFraction != null) {
+                // ===== M69 拖动中：已播放段停在「拖动前（原）位置」 =====
+                val startF = startFraction ?: realFraction
+                val sx = px(startF)
+                drawRoundRect(
+                    color = Color.White,
+                    topLeft = Offset(0f, cy - trackH / 2f),
+                    size = Size(sx, trackH),
+                    cornerRadius = CornerRadius(trackH / 2f, trackH / 2f),
+                )
+                // 拖动前点（原位置）：白色空心圆环
+                drawCircle(color = Color.White, radius = dotR + 2.6.dp.toPx(), center = Offset(sx, cy))
+                drawCircle(color = Color(0xEE111111), radius = dotR + 0.6.dp.toPx(), center = Offset(sx, cy))
+                // 拖动后点（目标位置）：白边 + 浅蓝实心 + 深心（与参考图里的「目标点」对应）
+                val tx = px(targetFraction)
+                drawCircle(color = Color.White, radius = dotR + 3.2.dp.toPx(), center = Offset(tx, cy))
+                drawCircle(color = VideoAccent, radius = dotR + 2.0.dp.toPx(), center = Offset(tx, cy))
+                drawCircle(color = Color(0xFF0A0B0D), radius = 2.2.dp.toPx(), center = Offset(tx, cy))
+            } else {
+                // 平时：已播放段（白）+ 当前位置小圆点（白）
+                val x = px(realFraction)
+                drawRoundRect(
+                    color = Color.White,
+                    topLeft = Offset(0f, cy - trackH / 2f),
+                    size = Size(x, trackH),
+                    cornerRadius = CornerRadius(trackH / 2f, trackH / 2f),
+                )
+                drawCircle(color = Color.White, radius = dotR, center = Offset(x, cy))
+            }
         }
     }
 }

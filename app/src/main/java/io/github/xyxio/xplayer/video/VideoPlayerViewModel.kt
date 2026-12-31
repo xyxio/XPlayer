@@ -281,6 +281,15 @@ class VideoPlayerViewModel(
     }
 
     /**
+     * M69：当前视频的 Uri（拖动进度时用来取预览帧：MediaMetadataRetriever 需要 data source）。
+     * 与 loadCurrent 使用同一套 Uri 规则：优先 track.contentUri，否则 MediaStore 视频 Uri。
+     */
+    fun currentVideoUri(): Uri? {
+        val track = queue.getOrNull(index) ?: return null
+        return track.contentUri?.takeIf { it.isNotEmpty() }?.let { Uri.parse(it) } ?: MediaScanner.videoUri(track.id)
+    }
+
+    /**
      * 设置「常规固定倍速」（常驻倍速）：吸附到 0.5x 档位（0.5–4.0），立即生效并持久化。
      * 若当前正处于长按临时倍速中，只更新常驻值，待松手后恢复到此值。
      */
