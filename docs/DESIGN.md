@@ -1,6 +1,6 @@
 # XPlayer 设计文档
 
-> 状态：M1~M69 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮、M31 视频显示设置、M32 视频行更多菜单+移出确认、M33 返回音乐侧逻辑修正、M34 横竖屏切换、M35 对称导航+文件夹添加、M36 自动横竖屏+状态栏避让+空态精简、M37 视频控制栏单行透明重做、M38 视频播放页返回键修复、M39 导入按名称排序+拖拽落位重做、M40 批量多选操作、M41 视频标题取真实文件名、M42 AI 字幕引擎改进、M43 歌词文件夹与音乐设置抽屉+UI 微调、M44 左侧滑出抽屉重做、M45 精简（只认 .lrc、去提示文字）、M46 抽屉单页化、M47 拉出触发范围放宽到全页右滑、M48 抽屉设置页极简化、M49 去头部色块横幅、M50 去数量+移除确认弹窗、M51 遮罩左滑关闭、M52 拖拽双向对称+去遮罩水波纹、M53 修复全页手势拦截点击+真机补充我的华语歌词、M54 抽屉去音乐大标题+两级分隔线、M55 抽屉去头部只留滑动开合、M56 图标列对齐+迷你条四键+右缘收紧、M57 通知栏媒体控件加「循环方式」按钮、M58 锁屏媒体卡片、M59 播放页编辑标签入口、M60 标签编辑只留歌名/歌手、M61 视频手势与设置面板重做、M62 视频音量/亮度与系统同步+控制栏图标化+倍速抽屉+随机循环（最终版 12:10:45 真机复测通过）、M63 视频播放单序号、M64 视频播放进度记录+续播+最近播放进度显示（含扫描保留播放记录修复）、M65 播放历史序号+进度条、M66 系统默认音乐/视频播放器+外部文件打开（冷启动）、M67 长按倍速条紧凑样式、M68 视频顶栏标题行上提、M69 拖动进度预览卡片+双点 均真机验证）· 最后更新 2027-01-01
+> 状态：M1~M70 已完成（M5 视频、M7 私有曲库+歌单、M8 SDK 37 升级、M9 显示设置+封面、M10 视频播放单+最近播放、M11 音乐导航顺序、M12 倍速+定时+主题、M13 视频手势+AI 字幕、M14 倍速条+夜间模式、M15 倍速分段档位、M16 固定倍速、M17 歌曲序号、M18 滑动切换+返回键逐级返回、M19 列表布局修正、M20 播放页优化+标签编辑+裁剪、M21 播放页去封面、M22 统一滑动导航、M23 去位置数字、M24 手势返回优化、M25 视频导入、M26 播放单内导入视频+控制行布局、M27 拖拽排序、M28 添加引用原文件、M29 迷你播放条、M30 去视频根页添加按钮、M31 视频显示设置、M32 视频行更多菜单+移出确认、M33 返回音乐侧逻辑修正、M34 横竖屏切换、M35 对称导航+文件夹添加、M36 自动横竖屏+状态栏避让+空态精简、M37 视频控制栏单行透明重做、M38 视频播放页返回键修复、M39 导入按名称排序+拖拽落位重做、M40 批量多选操作、M41 视频标题取真实文件名、M42 AI 字幕引擎改进、M43 歌词文件夹与音乐设置抽屉+UI 微调、M44 左侧滑出抽屉重做、M45 精简（只认 .lrc、去提示文字）、M46 抽屉单页化、M47 拉出触发范围放宽到全页右滑、M48 抽屉设置页极简化、M49 去头部色块横幅、M50 去数量+移除确认弹窗、M51 遮罩左滑关闭、M52 拖拽双向对称+去遮罩水波纹、M53 修复全页手势拦截点击+真机补充我的华语歌词、M54 抽屉去音乐大标题+两级分隔线、M55 抽屉去头部只留滑动开合、M56 图标列对齐+迷你条四键+右缘收紧、M57 通知栏媒体控件加「循环方式」按钮、M58 锁屏媒体卡片、M59 播放页编辑标签入口、M60 标签编辑只留歌名/歌手、M61 视频手势与设置面板重做、M62 视频音量/亮度与系统同步+控制栏图标化+倍速抽屉+随机循环（最终版 12:10:45 真机复测通过）、M63 视频播放单序号、M64 视频播放进度记录+续播+最近播放进度显示（含扫描保留播放记录修复）、M65 播放历史序号+进度条、M66 系统默认音乐/视频播放器+外部文件打开（冷启动）、M67 长按倍速条紧凑样式、M68 视频顶栏标题行上提、M69 拖动进度预览卡片+双点、M70 固定倍速加 0.25x 档 均真机验证）· 最后更新 2027-01-01
 
 ## 1. 目标与边界
 
@@ -639,3 +639,23 @@ MediaTrack.coverPath  String?  // 内嵌封面缓存绝对路径（filesDir/cove
     - **测试工具注意**：`uiautomator dump` 在按住（拖动中）执行约 2–3s 会让该次拖动在松手时不跳转（`diag_bar2/3` 复现；不运行 dump 的长按 4s 后松手正常跳到 00:22，`diag_bar4`）—— 属 uiautomator 副作用，真实手指操作不涉及；因此按住截图/取文字与松手跳转分开验证。
     - **数据**：测试只正常播放了既有视频「爱如潮水(电)」→ 该行 `playCount/lastPlayedAt/lastPositionMs` 随之更新（正常播放行为）；`media_track=1198`、`playlist=2`、`playlist_song=49`；`xplayer_video.xml` 中 `loop_mode=ONE` 为用户此前自行设置，未改动；未新增/删除任何数据。
   - 备份：`C:\Users\ADXYX\.dsh\备份\通用\xplayer-m69-seek-preview-card-20270101\`（改前 VideoScreen.kt、VideoPlayerViewModel.kt、README、DESIGN）；参考图 `m69_tools/ref_thumbnail_seekbar.png`、旧样式 `m69_tools/before_center_time.jpg`；截图与测试脚本在 `m69_tools\`；交付 APK：`XPlayer-debug-20270101-m69.apk`（手机已安装）。
+- **M70 固定倍速新增 0.25x 最低档（原最低 0.5x）**：
+  - 用户需求：「现在固定倍速最低只能调0.5,加一个0.25的档位」。
+  - 现状：`VideoPlayerViewModel.FIXED_SPEED_STOPS = listOf(0.5, 1.0, …, 4.0)`（8 档）；`setSpeed` 用 `snapBoostSpeed`（0.5 步进四舍五入、clamp 0.5–4.0）；`ensureMpv/loadCurrent/attachSurface` 把 `_state.value.speed` 夹在 `coerceIn(0.5, 4.0)`；`endBoost` 恢复用 `coerceIn(0.1, 4.0)`；`formatFixedSpeed` 固定 `%.1fx`（0.25 会显示成「0.2x」）。`_state` 初始化与 `release()` 用 `snapBoostSpeed(prefs fixed_speed)`（会把已保存的 0.25 压回 0.5）。倍速抽屉（`SpeedDrawer`）按 `FIXED_SPEED_STOPS` 渲染，横屏项高 33dp/间距 2dp。
+  - 实现：
+    - `video/VideoPlayerViewModel.kt`：
+      - `FIXED_SPEED_STOPS` → `listOf(0.25, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0)`（9 档；0.25 起步 + 0.5 步进）。
+      - 新增 `snapFixedSpeed(value)`：在 `FIXED_SPEED_STOPS` 里取最近档位；`setSpeed(value)` 改用它（`snapFixedSpeed`），`_state` 初始化与 `release()` 的 speed 读取也改用它（保存的 0.25 重启后仍为 0.25）。
+      - 速度下限 0.5→**0.25**：`ensureMpv`（新 mpv 实例）、`loadCurrent`（切视频/起播）、`attachSurface`（pendingPath）三处 `_state.value.speed.coerceIn(0.5, 4.0)` → `coerceIn(0.25, 4.0)`；`endBoost` 长按松手恢复 `coerceIn(0.1, 4.0)` → `coerceIn(0.25, 4.0)`。
+      - `snapBoostSpeed`（长按临时倍速条 0.5–4.0 八档）保持原样；`beginBoost/setBoostSpeed` 不变（长按倍速条仍是 0.5–4.0 八档）。
+      - 注释同步（speed 0.25–4.0、`< 9 档 >` 等）。
+    - `video/VideoScreen.kt`：
+      - `formatFixedSpeed(v)`：`if (abs(v - 0.25f) < 0.01f) "0.25x" else String.format(Locale.US, "%.1fx", v)`（底部倍速文字、抽屉项都用它，避免 0.25 → "0.2x"）。
+      - `SpeedDrawer`：横屏 `itemH` 33dp→**30dp**、`gap` 2dp→**1dp**（9 档 = 9×30 + 8×1 = 278dp，与原来 8 档的 278dp 相同，横屏 360dp 高度内全部可见）；竖屏 52dp/8dp 不变（9 档 532dp，800dp 高度内充足）。
+  - 真机实测（iQOO V2352GA，Android 16，横屏 2800×1260；M70 装机 `lastUpdateTime=2027-01-01 15:14:09`，vivo 超级守护自动点授权链接后 Success；测试前用户偏好：`fixed_speed=0.5`、`loop_mode=ONE`、`night_mode=false`，已备份 `m70_tools/prefs_before.xml`）：
+    - 进入「电吉他 → 爱如潮水(电)」→ 点底部倍速文字（当时显示 `0.5x`）→ 倍速抽屉（`m70_tools/b_drawer.png`）：右侧竖排 **9 档** `0.25x 0.5x 1.0x 1.5x 2.0x 2.5x 3.0x 3.5x 4.0x`，全部可见、无截断；当前 `0.5x` 浅蓝高亮；`0.25x` 位于最顶 ✅。
+    - 点 `0.25x`（drawer 项坐标 (2327,253)）→ 抽屉收回：底部倍速文字变 **`0.25x`**（蓝色非原速高亮，`m70_tools/c_after025.png`）；`shared_prefs/xplayer_video.xml` → `fixed_speed=0.25` ✅（持久化）。
+    - **实际播放速度验证**：点进度条跳到 `00:06/00:42`（t0），等待 8.0 秒后 UI 文本为 `00:08/00:42` —— 8 秒推进约 2 秒 = **0.25×** ✅（0.5× 应为 4 秒、1× 应为 8 秒；另 0.25x 下画面/音频正常播放无报错）。
+    - 还原：`am force-stop` 后用 `m70_tools/prefs_before.xml` 写回 `shared_prefs/xplayer_video.xml` → `fixed_speed=0.5 / night_mode=false / loop_mode=ONE` 与测试前一致；测试只正常播放了既有视频「爱如潮水(电)」（该行播放记录随之更新，属正常播放行为）；`media_track=1198`、`playlist=2`、`playlist_song=49` 未变。
+  - 备份：`C:\Users\ADXYX\.dsh\备份\通用\xplayer-m70-fixed-speed-025-20270101\`（改前 VideoPlayerViewModel.kt、VideoScreen.kt、README、DESIGN）；截图/脚本在 `m70_tools\`；交付 APK：`XPlayer-debug-20270101-m70.apk`（手机已安装）。
+  - 备注：只加了「固定倍速」抽屉的 0.25x；长按临时倍速条（BoostSpeedBar）仍为 0.5x–4.0x 八档，如需同样加 0.25x 可再加。

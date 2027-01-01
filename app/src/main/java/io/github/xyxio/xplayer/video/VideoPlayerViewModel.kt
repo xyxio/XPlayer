@@ -46,7 +46,7 @@ data class VideoUiState(
     val title: String = "",
     val positionMs: Long = 0,
     val durationMs: Long = 0,
-    /** 常规固定倍速（用户设定的常驻倍速，0.5–4.0，持久化；长按临时倍速松手后恢复到此值） */
+    /** 常规固定倍速（用户设定的常驻倍速，0.25–4.0，M70 起含 0.25x 档；持久化；长按临时倍速松手后恢复到此值） */
     val speed: Double = 1.0,
     val index: Int = 0,
     val count: Int = 0,
@@ -101,7 +101,7 @@ class VideoPlayerViewModel(
     private val _state = MutableStateFlow(
         VideoUiState(
             nightMode = prefs.getBoolean(KEY_NIGHT_MODE, false),
-            speed = snapBoostSpeed(prefs.getFloat(KEY_SPEED, 1.0f).toDouble()),
+            speed = snapFixedSpeed(prefs.getFloat(KEY_SPEED, 1.0f).toDouble()),
             loopMode = loadLoopModePref(),
         )
     )
@@ -151,8 +151,8 @@ class VideoPlayerViewModel(
         m.setOptionString("demuxer-max-back-bytes", "32M")
         // 无 Surface 时不建窗口
         m.setOptionString("force-window", "no")
-        // 应用已保存的常规固定倍速（新 mpv 实例默认 1.0x）
-        m.setPropertyDouble("speed", _state.value.speed.coerceIn(0.5, 4.0))
+        // 应用已保存的常规固定倍速（新 mpv 实例默认 1.0x；M70 起下限 0.25x）
+        m.setPropertyDouble("speed", _state.value.speed.coerceIn(0.25, 4.0))
         mpv = m
         return m
     }
@@ -188,8 +188,8 @@ class VideoPlayerViewModel(
         if (hasSurface) {
             m.command("loadfile", path)
             m.setPropertyBoolean("pause", false)
-            // 切视频/起播时重新应用常规固定倍速（loadfile 后 mpv 可能回到 1.0x）
-            m.setPropertyDouble("speed", _state.value.speed.coerceIn(0.5, 4.0))
+            // 切视频/起播时重新应用常规固定倍速（loadfile 后 mpv 可能回到 1.0x；M70 起下限 0.25x）
+            m.setPropertyDouble("speed", _state.value.speed.coerceIn(0.25, 4.0))
         } else {
             pendingPath = path
         }
@@ -226,7 +226,7 @@ class VideoPlayerViewModel(
             currentLoadPath = it
             m.command("loadfile", it)
             m.setPropertyBoolean("pause", false)
-            m.setPropertyDouble("speed", _state.value.speed.coerceIn(0.5, 4.0))
+            m.setPropertyDouble("speed", _state.value.speed.coerceIn(0.25, 4.0))
             pendingPath = null
         }
     }
@@ -290,11 +290,11 @@ class VideoPlayerViewModel(
     }
 
     /**
-     * 设置「常规固定倍速」（常驻倍速）：吸附到 0.5x 档位（0.5–4.0），立即生效并持久化。
-     * 若当前正处于长按临时倍速中，只更新常驻值，待松手后恢复到此值。
+     * 设置「常规固定倍速」（常驻倍速）：吸附到最近的固定倍速档位（M70：0.25 / 0.5 / 1.0 / 1.5 / … / 4.0 共 9 档），
+     * 立即生效并持久化。若当前正处于长按临时倍速中，只更新常驻值，待松手后恢复到此值。
      */
     fun setSpeed(value: Double) {
-        val v = snapBoostSpeed(value)
+        val v = snapFixedSpeed(value)
         prefs.edit().putFloat(KEY_SPEED, v.toFloat()).apply()
         _state.value = _state.value.copy(speed = v)
         if (!_state.value.boosting) {
@@ -302,11 +302,22 @@ class VideoPlayerViewModel(
         }
     }
 
-    /** 常规固定倍速档位（与长按倍速条一致：0.5x 一档共 8 档） */
+    /** 常规固定倍速档位（M70 起：0.25x + 0.5x 一档，共 9 档） */
     val fixedSpeedStops: List<Double> get() = FIXED_SPEED_STOPS
 
+    /** M70：把任意倍速吸附到最近的「固定倍速档位」（0.25 / 0.5 / 1.0 / … / 4.0） */
+    private fun snapFixedSpeed(value: Double): Double {
+        var best = FIXED_SPEED_STOPS.first()
+        var bestD = Double.MAX_VALUE
+        for (s in FIXED_SPEED_STOPS) {
+            val d = kotlin.math.abs(s - value)
+            if (d < bestD) { bestD = d; best = s }
+        }
+        return best
+    }
+
     // ---------- 长按倍速（仿 B 站/MX：长按临时 2.0x，松手恢复） ----------
-    /** 把任意倍速吸附到最近的 0.5x 档位（0.5 / 1.0 / 1.5 / … / 4.0） */
+    /** 把任意倍速吸附到最近的 0.5x 档位（0.5 / 1.0 / 1.5 / … / 4.0；长按临时倍速条用） */
     private fun snapBoostSpeed(value: Double): Double =
         (kotlin.math.round(value * 2.0) / 2.0).coerceIn(0.5, 4.0)
 
@@ -334,7 +345,7 @@ class VideoPlayerViewModel(
     fun endBoost() {
         val m = mpv ?: return
         if (!_state.value.boosting) return
-        m.setPropertyDouble("speed", _state.value.speed.coerceIn(0.1, 4.0))
+        m.setPropertyDouble("speed", _state.value.speed.coerceIn(0.25, 4.0))
         _state.value = _state.value.copy(boosting = false)
     }
 
@@ -556,7 +567,7 @@ class VideoPlayerViewModel(
         openFds.clear()
         _state.value = VideoUiState(
             nightMode = prefs.getBoolean(KEY_NIGHT_MODE, false),
-            speed = snapBoostSpeed(prefs.getFloat(KEY_SPEED, 1.0f).toDouble()),
+            speed = snapFixedSpeed(prefs.getFloat(KEY_SPEED, 1.0f).toDouble()),
             loopMode = loadLoopModePref(),
         )
         _asrState.value = AsrState.Idle
@@ -666,8 +677,8 @@ class VideoPlayerViewModel(
         private const val KEY_SPEED = "fixed_speed"
         /** 视频循环方式（OFF/ONE/ALL/RANDOM；M62 起含随机循环） */
         private const val KEY_LOOP_MODE = "loop_mode"
-        /** 常规固定倍速档位：每 0.5x 一档，共 8 档 */
-        val FIXED_SPEED_STOPS: List<Double> = listOf(0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0)
+        /** 常规固定倍速档位（M70）：0.25 起步 + 0.5x 一档，共 9 档 */
+        val FIXED_SPEED_STOPS: List<Double> = listOf(0.25, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0)
         /** M64：续播最小位置（小于它视为刚开头，从头播） */
         const val RESUME_MIN_MS: Long = 1000L
         /** M64：距结尾该范围内视为已看完（不续播、从头播；最近播放显示「已看完」） */

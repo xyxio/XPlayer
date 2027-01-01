@@ -788,8 +788,9 @@ private fun formatBarTime(ms: Long): String {
     else String.format(Locale.US, "%02d:%02d", m, s)
 }
 
-/** 固定倍速显示：1.0 -> "1.0x" */
-private fun formatFixedSpeed(v: Float): String = String.format(Locale.US, "%.1fx", v)
+/** 固定倍速显示：1.0 -> "1.0x"；M70：0.25 -> "0.25x"（其余一位小数） */
+private fun formatFixedSpeed(v: Float): String =
+    if (abs(v - 0.25f) < 0.01f) "0.25x" else String.format(Locale.US, "%.1fx", v)
 
 /** M69：拖动进度预览卡片的尺寸（见 SeekPreviewCard） */
 private val SEEK_CARD_W = 200.dp
@@ -1017,8 +1018,9 @@ private fun SpeedDrawer(
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            val itemH = if (landscape) 33.dp else 52.dp
-            val gap = if (landscape) 2.dp else 8.dp
+            // M70：固定倍速档位 8 → 9 档（新增 0.25x）；横屏抽屉高度有限，略收紧项高/间距让 9 档全部可见
+            val itemH = if (landscape) 30.dp else 52.dp
+            val gap = if (landscape) 1.dp else 8.dp
             val stops = VideoPlayerViewModel.FIXED_SPEED_STOPS
             stops.forEachIndexed { i, v ->
                 val active = abs(v - current) < 0.01f
