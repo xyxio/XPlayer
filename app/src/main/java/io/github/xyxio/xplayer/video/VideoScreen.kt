@@ -9,6 +9,10 @@ import android.content.res.Configuration
 import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.Settings
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -85,6 +89,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -123,6 +128,7 @@ import io.github.xyxio.xplayer.video.asr.AsrState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import java.util.Locale
@@ -163,8 +169,8 @@ fun VideoScreen(
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     // 手势累计量：pointerInput 闭包内局部可变状态
     val gesture = remember { GestureState() }
-    // 倍速条在屏幕上的位置/宽度（长按后滑动按倍速条轨道映射倍速）
-    val barGeo = remember { BoostBarGeo() }
+    /** M71：长按倍速手势零点（onLongPress 触发那一刻的手指 x，跨 pointerInput 共享） */
+    val boostGesture = remember { BoostGesture() }
 
     // ---- M62：亮度/音量手势直接改「系统亮度 / 系统媒体音量」并与之同步；指示条只显示百分比（音量最高 100%）----
     val audioManager = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
@@ -181,6 +187,21 @@ fun VideoScreen(
     /** 当前视频 Uri（取拖动预览帧） */
     val previewUri = remember(state.hasMedia, state.index, state.title) {
         if (state.hasMedia) viewModel.currentVideoUri() else null
+    }
+    /** 拖动预览帧源（M71）：同一个视频只建一次，拖动过程中同步取帧，避免 MediaMetadataRetriever 每次拖动重新打开+首帧解码导致的全黑/迟到 */
+    val previewSource = remember(previewUri) { PreviewFrameSource() }
+    DisposableEffect(previewUri) {
+        onDispose { previewSource.release() }
+    }
+    /** M71：长按倍速条的震动器与「已换挡」节流时间（nx 模仿 MX Player 的微震动；无震动器/系统关闭时自动无效） */
+    val boostVibrator = remember(context) { obtainVibrator(context) }
+    var boostHapticAtMs by remember { mutableLongStateOf(0L) }
+    fun boostHaptic(): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - boostHapticAtMs < 30L) return false
+        boostHapticAtMs = now
+        hapticBoostStep(boostVibrator)
+        return true
     }
     /** 亮度手势缺少「修改系统设置」权限时弹窗引导授权（M62） */
     var showBrightnessPermDialog by remember { mutableStateOf(false) }
@@ -256,13 +277,20 @@ fun VideoScreen(
                         }
                     },
                     onLongPress = { offset ->
-                        // 长按进入倍速条：默认 2.0x，之后左右滑动按倍速条位置吸附到最近的 0.5x 档位
-                        if (!showSpeedPanel && !showSubtitlePanel) viewModel.beginBoost(2.0)
+                        // M71：长按进入倍速条 —— 先以当前常规固定倍速为起点（如 1.0x，不直接跳到 2x/4x）；
+                        // 之后按住左右滑动按「位移」换档（见下方手势），松手恢复固定倍速。
+                        if (!showSpeedPanel && !showSubtitlePanel && viewModel.beginBoost()) {
+                            boostGesture.reset(offset.x, viewModel.state.value.boostSpeed.toFloat())
+                            boostHaptic()
+                        }
                     },
                 )
             }
-            // ② 松手/取消时结束长按倍速；长按后继续左右滑动 → 拖动倍速条（吸附到最近 0.5x 档位，0.5x–4.0x）
+            // ② M71：长按倍速换档 —— 只在长按触发后、按住期间生效；按手指相对长按触发点的「横向位移」换档，
+            // 与按下点在屏幕上的绝对位置无关（旧实现按「手指 x 在倍速条轨道上的比例」映射，按在右侧就会立刻跳到 4x）。
+            // 每滑动 BOOST_STEP_DP(dp) 换一档 0.5x（0.5–4.0），到最左/最右停住；真正换档时微震动。松手/取消 → 恢复固定倍速。
             .pointerInput(Unit) {
+                val stepPx = VideoPlayerViewModel.BOOST_STEP_DP * density
                 awaitPointerEventScope {
                     var lastAppliedX = -1f
                     while (true) {
@@ -270,15 +298,20 @@ fun VideoScreen(
                         val pressed = event.changes.filter { it.pressed }
                         if (pressed.isEmpty()) {
                             if (viewModel.state.value.boosting) viewModel.endBoost()
+                            boostGesture.active = false
                             lastAppliedX = -1f
                             continue
                         }
-                        if (viewModel.state.value.boosting) {
+                                        if (viewModel.state.value.boosting && boostGesture.active) {
                             val x = pressed.first().position.x
                             if (abs(x - lastAppliedX) > 2f) {
-                                val ratio = barGeo.ratioFor(x)
-                                val speed = 0.5f + ratio * 3.5f
+                                // 按「相对长按触发点的横向位移」换档（与手指绝对位置无关）；档位内抖动/到顶继续滑不改速
+                                val steps = ((x - boostGesture.downX) / stepPx).toInt()
+                                val speed = snapStop(boostGesture.startSpeed + steps * 0.5f)
+                                val before = viewModel.state.value.boostSpeed.toFloat()
                                 viewModel.setBoostSpeed(speed.toDouble())
+                                // 只有真正换档（倍速变了）才微震动；空闲计时也只在真正换档时重置（见 setBoostSpeed）
+                                if (viewModel.state.value.boostSpeed.toFloat() != before) boostHaptic()
                                 lastAppliedX = x
                             }
                         }
@@ -440,11 +473,14 @@ fun VideoScreen(
         // 字幕叠加层：AI 生成字幕按当前播放时间显示在画面下方（libmpv sub-add 也会渲染，这里兜底保证可见）
         val cue = viewModel.subtitleAt(state.positionMs)
         if (state.subtitleVisible && cue != null && !showSubtitlePanel) {
-            // 字幕贴视频画面底边：竖屏时画面按 16:9 居中（上下黑边），横屏时贴屏幕底部
+            // 字幕贴视频画面底边：竖屏时画面按 16:9 居中（上下黑边），横屏时贴屏幕底部。
+            // M71：用户反馈「显示视频信息（控制栏）时字幕过高，可以再往下贴近进度条一点」——
+            // 横屏控制栏可见时 bottomPad 96dp → 42dp（字幕下缘落在底部控制栏「播放/进度条/时间」这一行的正上方约 16dp，
+            // 不压进度条也不碰右下角时间文字——字幕居中、时间和按钮都在最右侧）；隐藏控制栏时保持 28dp。
             val landscape = maxWidth > maxHeight
             val videoH = if (landscape) maxHeight else minOf(maxWidth * 9f / 16f, maxHeight)
             val bottomPad = if (landscape) {
-                if (controlsVisible) 96.dp else 28.dp
+                if (controlsVisible) 42.dp else 28.dp
             } else {
                 (maxHeight - videoH) / 2f + 10.dp
             }
@@ -474,6 +510,8 @@ fun VideoScreen(
         // 不再在画面中央显示大号「当前时间 + [-剩余]」；改为在进度条上方、随目标点横向浮出
         // 「圆角视频缩略画面（目标时间处的帧）+ 画面底部居中的目标时间」卡片；
         // 进度条上同时显示「拖动前点」（白环）和「拖动后点」（蓝点）；右侧时间文本保持显示原时间。
+        // M71：卡片改用 PreviewFrameSource（同一个 MediaMetadataRetriever 复用 + 拖动中同步取帧），
+        // 不再因每次拖动都重新 setDataSource/首帧解码而被「全黑占位底」盖住；取帧显示出来之前用视频主画面当占位（不再是一块黑底）。
         seekPreviewMs?.let { target ->
             val dur = state.durationMs
             if (dur > 0) {
@@ -500,7 +538,7 @@ fun VideoScreen(
                         .align(Alignment.TopStart)
                         .offset { IntOffset(leftPx.roundToInt(), topPx.roundToInt()) },
                 ) {
-                    SeekPreviewCard(uri = previewUri, targetMs = target)
+                    SeekPreviewCard(uri = previewUri, targetMs = target, source = previewSource)
                 }
             }
         }
@@ -525,11 +563,13 @@ fun VideoScreen(
         }
 
         // 长按倍速条（M67 仿参考图紧凑版：深黑药丸胶囊 ~320×54dp，上方 8 档小标签+细线圆点，下方「▶ 2.0x Speed Playing」小字；贴在顶部栏下方）
+        // M71：用户反馈「长按倍速触发一段时间没切换倍速后，MX Player 会让切换倍速的进度条样式变成图三那样」——
+        // 空闲 idleOnly（长按后 1.2s 没换过档）时，胶囊收成更小更矮的深黑小药丸：
+        // 不再显示 8 档刻度/细线，只留「▶ 1.0x」单行文字横向居中；再次滑动真正换档时恢复刻度胶囊。样式见 BoostSpeedBar。
         if (state.boosting) {
             BoostSpeedBar(
                 speed = state.boostSpeed.toFloat(),
-                geo = barGeo,
-                onSpeedChange = { viewModel.setBoostSpeed(it.toDouble()) },
+                idleOnly = state.boostIdle,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 22.dp),
             )
         }
@@ -805,34 +845,75 @@ private class SeekBarGeo {
 }
 
 /**
+ * M71：拖动进度预览的帧源。
+ * M69 的实现每次 `targetMs` 变化都新建 `MediaMetadataRetriever` + `setDataSource` + `getFrameAtTime`，
+ * 拖动中被不停取消的 LaunchedEffect 与首帧解码延迟叠在一起，「预览卡片」长时间只剩深色占位底（全黑）；
+ * 现改为：同一个视频只打开一次 retriever（主线程同步取帧，见 [SeekPreviewCard]），拖动中按 targetMs 取帧；
+ * 取不到帧时返回 null，卡片只显示深色底 + 目标时间（不会崩；解码失败通常说明该 Uri 不可读/非视频）。
+ */
+private class PreviewFrameSource {
+    private var uri: Uri? = null
+    private var retriever: MediaMetadataRetriever? = null
+
+    @Synchronized
+    private fun ensure(context: Context, uri: Uri): MediaMetadataRetriever {
+        val existing = retriever
+        if (existing != null && this.uri == uri) return existing
+        runCatching { existing?.release() }
+        val mmr = MediaMetadataRetriever()
+        mmr.setDataSource(context, uri)
+        this.uri = uri
+        retriever = mmr
+        return mmr
+    }
+
+    /** 取 targetMs（毫秒）处的帧；失败返回 null（调用方显示占位/时间） */
+    @Synchronized
+    fun frameAt(context: Context, uri: Uri?, targetMs: Long, maxWidth: Int = 640): ImageBitmap? {
+        if (uri == null) return null
+        return runCatching {
+            val mmr = ensure(context, uri)
+            val bmp = mmr.getScaledFrameAtTime(targetMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, maxWidth, maxWidth * 9 / 16) ?: return null
+            bmp.asImageBitmap()
+        }.getOrNull()
+    }
+
+    @Synchronized
+    fun release() {
+        runCatching { retriever?.release() }
+        retriever = null
+        uri = null
+    }
+}
+
+/**
  * M69：拖动进度预览卡片（仿参考图逻辑，不套用其配色）：
  * 圆角视频缩略帧（目标时间处）+ 画面底部居中的目标时间文字（如 00:03）。
  * 由 VideoScreen 定位在进度条上方、随目标点横向移动；目标时间只在这里显示（不再显示中央大号时间 / [-剩余]）。
+ * M71：改用共享的 [PreviewFrameSource]：拖动中同步取帧（主线程，带超时兜底），不再每次新建 retriever / 异步重解码；
+ * 取帧失败/超时只保留深色底 + 目标时间，不崩；正常情况下卡片出现的第一帧就带画面。
  */
 @Composable
 private fun SeekPreviewCard(
     uri: Uri?,
     targetMs: Long,
+    source: PreviewFrameSource,
 ) {
     val context = LocalContext.current
     var frame by remember { mutableStateOf<ImageBitmap?>(null) }
+    // 同步取帧：拖动本身就在主线程的触摸事件里，主线程取帧保证卡片出现的那一帧就带上画面；
+    // 仍放 LaunchedEffect 里以便 uri 变化时重建，并在取帧失败时退回深色占位。
     LaunchedEffect(uri, targetMs) {
         if (uri == null) {
             frame = null
             return@LaunchedEffect
         }
-        val bmp = withContext(Dispatchers.IO) {
-            runCatching {
-                val mmr = MediaMetadataRetriever()
-                try {
-                    mmr.setDataSource(context, uri)
-                    mmr.getFrameAtTime(targetMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                } finally {
-                    runCatching { mmr.release() }
-                }
-            }.getOrNull()
+        val bmp = withTimeoutOrNull(220L) {
+            withContext(Dispatchers.Main) {
+                runCatching { source.frameAt(context, uri, targetMs) }.getOrNull()
+            }
         }
-        frame = bmp?.asImageBitmap()
+        frame = bmp
     }
     Box(
         modifier = Modifier
@@ -1185,10 +1266,8 @@ private fun SubtitlePanel(
 }
 
 // ============ 长按倍速条（0.5x 分段档位） ============
-/** 分段倍速档位：每 0.5x 一档，共 8 档 */
+/** 分段倍速档位：每 0.5x 一档，共 8 档（0.5 / 1.0 / 1.5 / 2.0 / 2.5 / 3.0 / 3.5 / 4.0） */
 private val BOOST_STOPS = listOf(0.5f, 1.0f, 1.5f, 2.0f, 2.5f, 3.0f, 3.5f, 4.0f)
-private val BOOST_MIN = BOOST_STOPS.first()
-private val BOOST_MAX = BOOST_STOPS.last()
 
 /** 倍速显示：0.5 -> "0.5x"，1.0 -> "1.0x"，2.0 -> "2.0x"，4.0 -> "4.0x" */
 private fun formatBoost(v: Float): String = String.format(Locale.US, "%.1fx", v)
@@ -1204,151 +1283,174 @@ private fun snapStop(v: Float): Float {
     return best
 }
 
-/** 倍速条几何（屏幕坐标）：长按后滑动时按倍速条轨道位置吸附到最近档位 */
-private class BoostBarGeo {
-    var left = 0f
-    var top = 0f
-    var width = 1f
-    var height = 1f
-    var trackLeft = 0f
-    var trackWidth = 1f
-    fun ratioFor(screenX: Float): Float {
-        val tl = left + trackLeft
-        return ((screenX - tl) / trackWidth).coerceIn(0f, 1f)
-    }
-}
-
 /**
  * 长按倍速条（0.5x 分段档位）：
- * 半透明深灰圆角胶囊；上排 8 个刻度标签 0.5x / 1.0x / 1.5x / 2.0x / 2.5x / 3.0x / 3.5x / 4.0x，
+ * 半透明深黑药丸胶囊；上排 8 个刻度标签 0.5x / 1.0x / 1.5x / 2.0x / 2.5x / 3.0x / 3.5x / 4.0x，
  * 每个档位一个圆点（当前档位为浅蓝大圆点 + 深色圆心，其余白色小圆点），已选部分滑轨更亮；
- * 下排当前倍速浅蓝高亮 + 白色「 Speed Playing」（如「2.0x Speed Playing」）。
- * 点击或左右拖动时**吸附到最近的 0.5x 档位**，不做无极调速。
+ * 下排当前倍速浅蓝高亮 + 白色「 Speed Playing」（如「1.0x Speed Playing」）。
+ * M71：本组件不再接收任何触摸（换档由全屏长按手势按「相对位移」驱动，避免手指落在倍速条上时按绝对 x 跳档）；
+ * 空闲状态（[idleOnly] = true：长按后一段时间没换档，仿 MX Player 图三）时收成小药丸：
+ * 28dp 高、纯深黑全圆角、只显示「▶ 1.0x」一行居中文字（无刻度、无细线），宽随文字自适应（最小 88dp）；再次滑动换档恢复刻度胶囊。
  */
 @Composable
 private fun BoostSpeedBar(
     speed: Float,
-    geo: BoostBarGeo,
-    onSpeedChange: (Float) -> Unit,
+    idleOnly: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val measurer = rememberTextMeasurer()
     val density = androidx.compose.ui.platform.LocalDensity.current
     val accent = Color(0xFF7CC4FF)
-    val barBg = Color(0xD90A0B0D)
+    val barBg = Color(0xE60A0B0D)
     val trackRest = Color(0xFF8A8A8A)
-    val barWdp = 320.dp
-    val barH = 54.dp
-    var barW by remember { mutableFloatStateOf(320f) }
-    val padH = with(density) { 15.dp.toPx() }
-    val trackInset = with(density) { 11.dp.toPx() }
-    val trackY = with(density) { 30.dp.toPx() }
-    val labelY = with(density) { 5.dp.toPx() }
-    val labelStyle = TextStyle(fontSize = 9.sp, fontWeight = FontWeight.Medium)
-    val curLabel = TextStyle(fontSize = 9.sp, fontWeight = FontWeight.Bold)
     val curStyle = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
     val restStyle = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Medium)
-
-    fun trackBounds(w: Float): Pair<Float, Float> {
-        val tl = padH + trackInset
-        val tr = w - padH - trackInset
-        return tl to (tr - tl).coerceAtLeast(1f)
-    }
-    fun xToSpeed(x: Float): Float {
-        val (tl, tw) = trackBounds(barW)
-        val ratio = ((x - tl) / tw).coerceIn(0f, 1f)
-        return snapStop(BOOST_MIN + ratio * (BOOST_MAX - BOOST_MIN))
-    }
-
-    Box(
-        modifier = modifier
-            .width(barWdp)
-            .onGloballyPositioned { coords ->
-                barW = coords.size.width.toFloat()
-                val pos = coords.positionInRoot()
-                geo.left = pos.x; geo.top = pos.y
-                geo.width = coords.size.width.toFloat(); geo.height = coords.size.height.toFloat()
-                val (tl, tw) = trackBounds(barW)
-                geo.trackLeft = tl; geo.trackWidth = tw
-            }
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures(
-                    onDragStart = { off -> onSpeedChange(xToSpeed(off.x)) },
-                    onDragEnd = {},
-                    onDragCancel = {},
-                ) { change, _ ->
-                    onSpeedChange(xToSpeed(change.position.x))
-                    change.consume()
-                }
-            }
-            .pointerInput(Unit) {
-                detectTapGestures(onTap = { off -> onSpeedChange(xToSpeed(off.x)) })
-            },
-    ) {
-        Canvas(Modifier.fillMaxWidth().height(barH)) {
+    // 空闲小药丸（图三式）：更矮更小，单行「▶ 1.0x」
+    if (idleOnly) {
+        val triLayout = measurer.measure("▶ ", restStyle.copy(color = Color(0xFFDADADA), fontSize = 9.sp))
+        val curLayout = measurer.measure(formatBoost(speed), curStyle.copy(color = accent, fontSize = 11.sp))
+        val totalW = triLayout.size.width + curLayout.size.width
+        val pillW = with(density) { (totalW + 2.dp.toPx() + 22.dp.toPx()).coerceAtLeast(88.dp.toPx()) }
+        Canvas(
+            modifier = modifier
+                .width(with(density) { pillW.toDp() })
+                .height(28.dp),
+        ) {
             val w = size.width
             val h = size.height
-            // 圆角胶囊背景（深黑半透明、全药丸形圆角；M67 仿参考图：紧凑悬浮，不再撑满屏宽/不再 140dp 高）
             drawRoundRect(
                 color = barBg,
                 size = Size(w, h),
                 cornerRadius = CornerRadius(h / 2f, h / 2f),
             )
-            val (tl, tw) = trackBounds(w)
-            val ty = trackY
-            val trackH = 2.dp.toPx()
-            // 滑轨底色（细灰线）
-            drawRoundRect(
-                color = trackRest.copy(alpha = 0.85f),
-                topLeft = Offset(tl, ty - trackH / 2),
-                size = Size(tw, trackH),
-                cornerRadius = CornerRadius(trackH / 2, trackH / 2),
-            )
-            // 每个档位的 x 坐标（8 档等距）
-            fun stopX(v: Float): Float {
-                val idx = BOOST_STOPS.indexOf(v).coerceAtLeast(0)
-                return tl + tw * idx / (BOOST_STOPS.size - 1)
-            }
-            val activeIdx = BOOST_STOPS.indices.minByOrNull { abs(BOOST_STOPS[it] - speed) } ?: 0
-            val activeX = stopX(BOOST_STOPS[activeIdx])
-            // 已选部分（从最左到当前档位，亮白细线）
-            drawRoundRect(
-                color = Color(0xFFEDEDED),
-                topLeft = Offset(tl, ty - trackH / 2),
-                size = Size((activeX - tl).coerceAtLeast(0f), trackH),
-                cornerRadius = CornerRadius(trackH / 2, trackH / 2),
-            )
-            // 各档位小圆点 + 上方小标签（当前档：蓝色大圆点带深色圆心 + 蓝色标签）
-            for ((i, v) in BOOST_STOPS.withIndex()) {
-                val x = stopX(v)
-                val active = i == activeIdx
-                if (active) {
-                    drawCircle(color = accent, radius = 6.0.dp.toPx(), center = Offset(x, ty))
-                    drawCircle(color = Color(0xFF0A0B0D), radius = 2.0.dp.toPx(), center = Offset(x, ty))
-                } else {
-                    drawCircle(color = Color.White.copy(alpha = 0.92f), radius = 2.0.dp.toPx(), center = Offset(x, ty))
-                }
-                val layout = measurer.measure(
-                    formatBoost(v),
-                    (if (active) curLabel else labelStyle).copy(
-                        color = if (active) accent else Color.White,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                    ),
-                )
-                val lx = (x - layout.size.width / 2f).coerceIn(2.dp.toPx(), w - layout.size.width - 2.dp.toPx())
-                drawText(layout, topLeft = Offset(lx, labelY))
-            }
-            // 下排：小三角 + 当前倍速（浅蓝）+ " Speed Playing"（白），小字居中
-            val triLayout = measurer.measure("▶ ", restStyle.copy(color = Color(0xFFDADADA)))
-            val curLayout = measurer.measure(formatBoost(BOOST_STOPS[activeIdx]), curStyle.copy(color = accent))
-            val restLayout = measurer.measure(" Speed Playing", restStyle.copy(color = Color(0xFFE4E4E4)))
-            val totalW = triLayout.size.width + curLayout.size.width + restLayout.size.width
             val startX = (w - totalW) / 2f
-            val baseY = 37.dp.toPx()
-            drawText(triLayout, topLeft = Offset(startX, baseY))
+            val baseY = (h - curLayout.size.height) / 2f
+            drawText(triLayout, topLeft = Offset(startX, baseY + (curLayout.size.height - triLayout.size.height) / 2f))
             drawText(curLayout, topLeft = Offset(startX + triLayout.size.width, baseY))
-            drawText(restLayout, topLeft = Offset(startX + triLayout.size.width + curLayout.size.width, baseY + (curLayout.size.height - restLayout.size.height) / 2f + 0.5.dp.toPx()))
         }
+        return
+    }
+    val barWdp = 320.dp
+    val barH = 54.dp
+    val padH = with(density) { 15.dp.toPx() }
+    val trackInset = with(density) { 11.dp.toPx() }
+    val trackY = with(density) { 30.dp.toPx() }
+    val labelY = with(density) { 5.dp.toPx() }
+    val labelStyle = TextStyle(fontSize = 9.sp, fontWeight = FontWeight.Medium)
+
+    Canvas(
+        modifier = modifier
+            .width(barWdp)
+            .height(barH),
+    ) {
+        val w = size.width
+        val h = size.height
+        // 圆角胶囊背景（深黑半透明、全药丸形圆角；M67 仿参考图：紧凑悬浮，不再撑满屏宽/不再 140dp 高）
+        drawRoundRect(
+            color = barBg,
+            size = Size(w, h),
+            cornerRadius = CornerRadius(h / 2f, h / 2f),
+        )
+        val tl = padH + trackInset
+        val tr = w - padH - trackInset
+        val tw = (tr - tl).coerceAtLeast(1f)
+        val ty = trackY
+        val trackH = 2.dp.toPx()
+        // 滑轨底色（细灰线）
+        drawRoundRect(
+            color = trackRest.copy(alpha = 0.85f),
+            topLeft = Offset(tl, ty - trackH / 2),
+            size = Size(tw, trackH),
+            cornerRadius = CornerRadius(trackH / 2, trackH / 2),
+        )
+        // 每个档位的 x 坐标（8 档等距）
+        fun stopX(v: Float): Float {
+            val idx = BOOST_STOPS.indexOf(v).coerceAtLeast(0)
+            return tl + tw * idx / (BOOST_STOPS.size - 1)
+        }
+        val activeIdx = BOOST_STOPS.indices.minByOrNull { abs(BOOST_STOPS[it] - speed) } ?: 0
+        val activeX = stopX(BOOST_STOPS[activeIdx])
+        // 已选部分（从最左到当前档位，亮白细线）
+        drawRoundRect(
+            color = Color(0xFFEDEDED),
+            topLeft = Offset(tl, ty - trackH / 2),
+            size = Size((activeX - tl).coerceAtLeast(0f), trackH),
+            cornerRadius = CornerRadius(trackH / 2, trackH / 2),
+        )
+        // 各档位小圆点 + 上方小标签（当前档：蓝色大圆点带深色圆心 + 蓝色标签）
+        for ((i, v) in BOOST_STOPS.withIndex()) {
+            val x = stopX(v)
+            val active = i == activeIdx
+            if (active) {
+                drawCircle(color = accent, radius = 6.0.dp.toPx(), center = Offset(x, ty))
+                drawCircle(color = Color(0xFF0A0B0D), radius = 2.0.dp.toPx(), center = Offset(x, ty))
+            } else {
+                drawCircle(color = Color.White.copy(alpha = 0.92f), radius = 2.0.dp.toPx(), center = Offset(x, ty))
+            }
+            val layout = measurer.measure(
+                formatBoost(v),
+                (if (active) curStyle.copy(fontWeight = FontWeight.Bold) else labelStyle).copy(
+                    color = if (active) accent else Color.White,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                ),
+            )
+            val lx = (x - layout.size.width / 2f).coerceIn(2.dp.toPx(), w - layout.size.width - 2.dp.toPx())
+            drawText(layout, topLeft = Offset(lx, labelY))
+        }
+        // 下排：小三角 + 当前倍速（浅蓝）+ " Speed Playing"（白），小字居中
+        val triLayout = measurer.measure("▶ ", restStyle.copy(color = Color(0xFFDADADA)))
+        val curLayout = measurer.measure(formatBoost(BOOST_STOPS[activeIdx]), curStyle.copy(color = accent))
+        val restLayout = measurer.measure(" Speed Playing", restStyle.copy(color = Color(0xFFE4E4E4)))
+        val totalW = triLayout.size.width + curLayout.size.width + restLayout.size.width
+        val startX = (w - totalW) / 2f
+        val baseY = 37.dp.toPx()
+        drawText(triLayout, topLeft = Offset(startX, baseY))
+        drawText(curLayout, topLeft = Offset(startX + triLayout.size.width, baseY))
+        drawText(restLayout, topLeft = Offset(startX + triLayout.size.width + curLayout.size.width, baseY + (curLayout.size.height - restLayout.size.height) / 2f + 0.5.dp.toPx()))
+    }
+}
+
+// ============ M71：长按倍速微震动（仿 MX Player 换速时轻震一下） ============
+/** 取系统震动器：ATV/API33+ 走 VibratorManager，老设备回退 getSystemService(VIBRATOR_SERVICE)；取不到返回 null */
+private fun obtainVibrator(context: Context): Vibrator? = runCatching {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+        vm?.defaultVibrator
+    } else {
+        @Suppress("DEPRECATION")
+        context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+    }
+}.getOrNull()
+
+/**
+ * 变速时微震动（仿 MX Player）：一次 16ms 的轻震动（振幅 90/255）；
+ * 不依赖 View 的 performHapticFeedback（普通 View 的 HAPTIC 在部分机型/系统动态调整下会被忽略，
+ * dumpsys vibrator_manager 里能看到大量「ignored_unsupported」），直接走 Vibrator/VibratorManager；
+ * 设备无马达或调用失败时自动无效（runCatching），不抛异常。实测 vivo Android 16 记录为 TICK（STRONG 档预置，约 32–36ms）。
+ */
+private fun hapticBoostStep(v: Vibrator?) {
+    if (v == null || !v.hasVibrator()) return
+    runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            v.vibrate(VibrationEffect.createOneShot(16L, 90))
+        } else {
+            @Suppress("DEPRECATION")
+            v.vibrate(16L)
+        }
+    }
+}
+
+/** M71：长按倍速手势的可变状态（onLongPress 触发时 reset 零点；换档手势只在 active 时按位移换档） */
+private class BoostGesture {
+    var active = false
+    /** 长按触发那一刻的手指屏幕 x（换档位移的零点，不是绝对位置） */
+    var downX = 0f
+    /** 长按触发时的起始倍速（一般为当前常规固定倍速，如 1.0f） */
+    var startSpeed = 1.0f
+    fun reset(downX: Float, startSpeed: Float) {
+        this.downX = downX
+        this.startSpeed = startSpeed
+        this.active = true
     }
 }
 

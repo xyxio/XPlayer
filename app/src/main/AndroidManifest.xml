@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- M62：亮度手势写入系统亮度（Settings.System.SCREEN_BRIGHTNESS），需用户在系统设置中允许「修改系统设置」 -->
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
+    <!-- M71：长按倍速换档时的微震动（仿 MX Player） -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <application
         android:allowBackup="true"

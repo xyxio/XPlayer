@@ -17,6 +17,8 @@ import `is`.xyz.mpv.Utils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -52,8 +54,13 @@ data class VideoUiState(
     val count: Int = 0,
     /** 长按倍速中（临时倍速生效） */
     val boosting: Boolean = false,
-    /** 长按倍速条当前选中的倍速（0.25–4.0） */
-    val boostSpeed: Double = 2.0,
+    /** 长按倍速临时倍速（默认 1.0x，即当前固定倍速；等待左右滑动调速） */
+    val boostSpeed: Double = 1.0,
+    /**
+     * M71：长按倍速条「空闲」状态（仿 MX Player 图三）：长按已触发一段时间（[BOOST_IDLE_DELAY_MS]）且这段时间内
+     * 没有换过档 → true，倍速条收成小型「▶ 1.0x」药丸；一旦换档或刚进入长按 → false（显示完整 8 档刻度条）。
+     */
+    val boostIdle: Boolean = false,
     /** 夜间模式：画面加暗色遮罩降低亮度 */
     val nightMode: Boolean = false,
     /** 已识别/缓存字幕的行（当前视频） */
@@ -316,19 +323,41 @@ class VideoPlayerViewModel(
         return best
     }
 
-    // ---------- 长按倍速（仿 B 站/MX：长按临时 2.0x，松手恢复） ----------
+    // ---------- 长按倍速（仿 MX Player：长按先保持当前固定倍速作为起点，按住后再左右滑动按位移换档，松手恢复） ----------
     /** 把任意倍速吸附到最近的 0.5x 档位（0.5 / 1.0 / 1.5 / … / 4.0；长按临时倍速条用） */
     private fun snapBoostSpeed(value: Double): Double =
         (kotlin.math.round(value * 2.0) / 2.0).coerceIn(0.5, 4.0)
 
-    /** 进入临时倍速（长按开始）；返回是否成功进入。倍速吸附到 0.5x 档位 */
-    fun beginBoost(boostSpeed: Double = 2.0): Boolean {
+    /** M71：「长按后多久没换档 → 倍速条收成小药丸」（毫秒）。仿 MX Player 图三：触发一段时间没有切换倍速后样式变化 */
+    private var boostIdleTimer: Job? = null
+    /** M71：倍速条空闲计时用的 UI 作用域（release 时整体取消） */
+    private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /**
+     * 进入临时倍速（长按开始）；返回是否成功进入。
+     * M71：初始不改变速度，以「当前常规固定倍速」为起点（如 1.0x；当前固定倍速为 0.25x 等表外档位时取最近的可调档位），
+     * 之后只有手指左右滑动达到阈值（[BOOST_STEP_DP] 换算的像素）才按「位移」换档 —— 不再按手指在屏幕上的绝对位置映射倍速。
+     * @param initialSpeed 开始的倍速（默认用当前固定倍速；供需要显式指定起点的调用方/测试使用）
+     */
+    fun beginBoost(initialSpeed: Double = _state.value.speed): Boolean {
         val m = mpv ?: return false
         if (_state.value.boosting) return true
-        val v = snapBoostSpeed(boostSpeed)
-        m.setPropertyDouble("speed", v)
-        _state.value = _state.value.copy(boosting = true, boostSpeed = v)
+        val v = snapBoostSpeed(initialSpeed)
+        if (m.getPropertyDouble("speed") != v) m.setPropertyDouble("speed", v)
+        _state.value = _state.value.copy(boosting = true, boostSpeed = v, boostIdle = false)
+        scheduleBoostIdle()
         return true
+    }
+
+    /** M71：启动「空闲一段没换档 → 倍速条变图三小药丸」计时；每次换档会重置（见 setBoostSpeed） */
+    private fun scheduleBoostIdle() {
+        boostIdleTimer?.cancel()
+        boostIdleTimer = uiScope.launch {
+            delay(BOOST_IDLE_DELAY_MS)
+            if (_state.value.boosting && !_state.value.boostIdle) {
+                _state.value = _state.value.copy(boostIdle = true)
+            }
+        }
     }
 
     /** 长按倍速条拖动/点击时更新临时倍速：按 0.5x 分段吸附（0.5–4.0，不影响用户设定的常驻倍速） */
@@ -336,17 +365,25 @@ class VideoPlayerViewModel(
         val m = mpv ?: return
         if (!_state.value.boosting) return
         val v = snapBoostSpeed(value)
-        if (v == _state.value.boostSpeed) return
+        if (v == _state.value.boostSpeed) {
+            // 到顶/到底再继续滑不换档，也不重置空闲计时（否则一直推到头就不会变图三）；
+            // 档位内的小幅抖动同样不重置 —— 大条同样保持（不会从药丸无故弹回大条）。
+            return
+        }
         m.setPropertyDouble("speed", v)
-        _state.value = _state.value.copy(boostSpeed = v)
+        _state.value = _state.value.copy(boostSpeed = v, boostIdle = false)
+        // M71：真正换档 → 恢复完整刻度胶囊，并重新开始「空闲变图三」计时
+        scheduleBoostIdle()
     }
 
-    /** 退出临时倍速（长按结束/取消）；恢复用户设定的倍速 */
+    /** 退出临时倍速（长按结束/取消）；恢复用户设定的倍速，倍速条回到初始（非空闲）样式 */
     fun endBoost() {
         val m = mpv ?: return
+        boostIdleTimer?.cancel()
+        boostIdleTimer = null
         if (!_state.value.boosting) return
         m.setPropertyDouble("speed", _state.value.speed.coerceIn(0.25, 4.0))
-        _state.value = _state.value.copy(boosting = false)
+        _state.value = _state.value.copy(boosting = false, boostIdle = false)
     }
 
     // ---------- 夜间模式（画面加暗色遮罩降低亮度，控件保持明亮；持久化） ----------
@@ -557,9 +594,11 @@ class VideoPlayerViewModel(
         pendingResumeMs = null
         currentLoadPath = null
         pollJob?.cancel()
-        pollJob = null
         asrJob?.cancel()
         asrJob = null
+        boostIdleTimer?.cancel()
+        boostIdleTimer = null
+        uiScope.cancel()
         detachSurfaceQuiet()
         mpv?.close()
         mpv = null
@@ -685,5 +724,12 @@ class VideoPlayerViewModel(
         const val RESUME_TAIL_GUARD_MS: Long = 2000L
         /** M64：播放中保存进度的间隔（毫秒） */
         private const val SAVE_INTERVAL_MS: Long = 1500L
+        /**
+         * M71：长按倍速换档的滑动阈值（dp，横向位移）。每滑动这么多像素吸附到下一个/上一个 0.5x 档位
+         * （倍速条 8 档等距，档距 = 档位总宽 / 7；阈值取 24dp 让 1400px 宽的进度条区间内都能从 1.0x 拖到 4.0x，小屏也够用）。
+         */
+        const val BOOST_STEP_DP: Float = 24f
+        /** M71：长按倍速触发后多久没有换档 → 倍速条收成图三式小药丸（毫秒）；换档后重新计时 */
+        const val BOOST_IDLE_DELAY_MS: Long = 1200L
     }
 }
